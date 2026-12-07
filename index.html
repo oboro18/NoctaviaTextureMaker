@@ -154,8 +154,8 @@ h3{font-size:12px;color:var(--acc);margin:12px 0 2px;font-weight:600}
 precision highp float;
 precision highp int;
 uniform vec2 uRes; uniform vec2 uOffset; uniform float uTime; uniform float uDuration;
-uniform int uLoop; uniform int uType; uniform float uP[8]; uniform float uSeed;
-uniform int uPolar; uniform int uSeamless; uniform float uBright; uniform float uContrast; uniform float uGamma;
+uniform float uP[8]; uniform float uSeed;
+uniform int uPolar; uniform float uBright; uniform float uContrast; uniform float uGamma;
 uniform int uInvert; uniform float uToon; uniform int uMask; uniform float uMaskSoft;
 uniform int uOut; uniform int uAlphaMode; uniform sampler2D uRamp;
 out vec4 fragColor;
@@ -272,47 +272,60 @@ vec2 hexCell(vec2 p){
 float tmpl(vec2 uv, float t){
   vec2 c = uv * 2.0 - 1.0; float r = length(c); float a01 = fract(atan(c.y, c.x) / TAU + 1.0);
   float v = 0.0;
-  int T = uType;
-  if(T == 0){ v = fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 0) * 0.85 + 0.5; }
-  else if(T == 1){ v = fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 1) * 3.0; }
-  else if(T == 2){ v = pow(clamp(fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 2) + 0.5, 0.0, 1.0), uP[4]); }
-  else if(T == 3){
+#if TYPE == 0
+  { v = fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 0) * 0.85 + 0.5; }
+#elif TYPE == 1
+  { v = fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 1) * 3.0; }
+#elif TYPE == 2
+  { v = pow(clamp(fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 2) + 0.5, 0.0, 1.0), uP[4]); }
+#elif TYPE == 3
+  {
     vec3 vo = voronoi(uv, uP[0], t*uP[3]*2.0, uP[2]);
     int m = int(uP[1] + 0.5);
     if(m == 0) v = clamp(vo.x, 0.0, 1.0);
     else if(m == 1) v = 1.0 - smoothstep(0.0, uP[4], vo.y - vo.x);
     else v = vo.z;
   }
-  else if(T == 4){
+#elif TYPE == 4
+  {
     float tt = t*uP[3]; int o = int(uP[1]);
     vec2 q = vec2(fbm(uv, vec2(uP[0]), tt, o, 0.5, 0), fbm(uv + vec2(0.37, 0.71), vec2(uP[0]), tt + 3.1, o, 0.5, 0));
     vec2 w = vec2(fbm(uv + q*uP[2]*0.25, vec2(uP[0]), tt + 5.7, o, 0.5, 0), fbm(uv + q*uP[2]*0.25 + vec2(0.13,0.29), vec2(uP[0]), tt + 9.2, o, 0.5, 0));
     v = fbm(uv + w*uP[2]*0.25, vec2(uP[0]), tt, o, 0.5, 0) * 0.9 + 0.5;
   }
-  else if(T == 5){ v = fbm(uv + vec2(0.0, 0.0), vec2(uP[0], uP[1]), t*uP[3], int(uP[2]), 0.5, 0) * 0.9 + 0.5; }
-  else if(T == 6){
+#elif TYPE == 5
+  { v = fbm(uv + vec2(0.0, 0.0), vec2(uP[0], uP[1]), t*uP[3], int(uP[2]), 0.5, 0) * 0.9 + 0.5; }
+#elif TYPE == 6
+  {
     float tt = t*uP[3];
     vec2 q = vec2(fbm(uv, vec2(uP[0]), tt, 3, 0.5, 0), fbm(uv + 0.5, vec2(uP[0]), tt + 4.0, 3, 0.5, 0));
     float n = fbm(uv + q*uP[4]*0.2, vec2(uP[0]), tt, int(uP[1]), 0.5, 0);
     v = pow(clamp(1.0 - abs(n) * 2.2, 0.0, 1.0), uP[2]);
   }
-  else if(T == 7){ v = pow(clamp(1.0 - r / uP[0], 0.0, 1.0), uP[1]); }
-  else if(T == 8){ v = fillSD(r - uP[0], uP[1], uP[2]); }
-  else if(T == 9){
+#elif TYPE == 7
+  { v = pow(clamp(1.0 - r / uP[0], 0.0, 1.0), uP[1]); }
+#elif TYPE == 8
+  { v = fillSD(r - uP[0], uP[1], uP[2]); }
+#elif TYPE == 9
+  {
     float f = floor(uP[5]);
     float R = uP[0] + gnoise(vec3(a01*f, 0.5, t*0.6), vec2(f, 1.0)) * uP[4] * 2.0;
     float w = uP[1];
     v = smoothstep(R - w, R - w + 2.0*w*uP[2] + aaw()*2.0, r) * (1.0 - smoothstep(R + w - 2.0*w*uP[3] - aaw()*2.0, R + w, r));
   }
-  else if(T == 10){ vec2 p = rot2(c, uP[5]*TAU); v = fillSD(starSD(p, floor(uP[0]), uP[1], uP[1]*uP[2]), uP[3], uP[4]); }
-  else if(T == 11){ vec2 p = rot2(c, uP[4]*TAU); v = fillSD(polySD(p, floor(uP[0]), uP[1]), uP[2], uP[3]); }
-  else if(T == 12){
+#elif TYPE == 10
+  { vec2 p = rot2(c, uP[5]*TAU); v = fillSD(starSD(p, floor(uP[0]), uP[1], uP[1]*uP[2]), uP[3], uP[4]); }
+#elif TYPE == 11
+  { vec2 p = rot2(c, uP[4]*TAU); v = fillSD(polySD(p, floor(uP[0]), uP[1]), uP[2], uP[3]); }
+#elif TYPE == 12
+  {
     float a = atan(c.y, c.x) + uP[4]*TAU;
     float rays = pow(abs(cos(a * floor(uP[0]) * 0.5)), uP[1]) * pow(clamp(1.0 - r / uP[2], 0.0, 1.0), 1.6);
     float core = pow(clamp(1.0 - r / max(uP[3], 0.001), 0.0, 1.0), 2.5);
     v = clamp(rays + core, 0.0, 1.0);
   }
-  else if(T == 13){
+#elif TYPE == 13
+  {
     int m = int(uP[0] + 0.5); float x;
     if(m == 0){ vec2 d = vec2(cos(uP[1]*TAU), sin(uP[1]*TAU)); x = dot(uv - 0.5, d) + 0.5; }
     else if(m == 1) x = 1.0 - r;
@@ -320,7 +333,8 @@ float tmpl(vec2 uv, float t){
     else x = 1.0 - (abs(c.x) + abs(c.y)) * 0.5;
     v = pow(clamp(x, 0.0, 1.0), uP[2]);
   }
-  else if(T == 14){
+#elif TYPE == 14
+  {
     float N = floor(uP[0]); float x = a01 * N; float cell = floor(x); float fr = fract(x);
     float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
     float h1 = hash12(vec2(cell, tq)), h2 = hash12(vec2(cell + 31.7, tq)), h3 = hash12(vec2(cell + 77.1, tq));
@@ -331,7 +345,8 @@ float tmpl(vec2 uv, float t){
     float st = uP[1] + h3 * uP[3] * 0.35;
     v = present * line * smoothstep(st, st + 0.12 + uP[4]*0.25, r);
   }
-  else if(T == 15){
+#elif TYPE == 15
+  {
     float N = floor(uP[0]); float x = a01 * N; float cell = floor(x); float fr = fract(x);
     float h1 = hash12(vec2(cell, 1.3)), h2 = hash12(vec2(cell, 5.9)), h3 = hash12(vec2(cell, 9.1));
     float cen = 0.5 + (h1 - 0.5) * 0.7;
@@ -341,11 +356,13 @@ float tmpl(vec2 uv, float t){
     float line = 1.0 - smoothstep(th*0.5, th*0.5 + aaw()*2.0, abs(arc));
     v = line * step(uP[4], r) * (1.0 - smoothstep(L*0.85, L, r)) * (0.55 + 0.45*h3);
   }
-  else if(T == 16){
+#elif TYPE == 16
+  {
     float n = fbm(vec2(a01, 0.0), vec2(uP[0], 1.0), t*uP[4], int(uP[1]), 0.5, 0);
     v = clamp((n * uP[2] + 0.5) * 1.35, 0.0, 1.0) * pow(clamp(1.0 - r, 0.0, 1.0), uP[3]);
   }
-  else if(T == 17){
+#elif TYPE == 17
+  {
     float along = pow(clamp(uv.x, 0.0, 1.0), uP[0]);
     float across = pow(clamp(uv.y, 0.0, 1.0), uP[1]);
     float n = fbm(uv - vec2(t*uP[4], 0.0), vec2(2.0, uP[3]), 0.0, 3, 0.5, 0) * 0.85 + 0.5;
@@ -353,7 +370,8 @@ float tmpl(vec2 uv, float t){
     float edge = 1.0 - smoothstep(1.0 - 0.02 - 0.2*(1.0 - uP[5]), 1.0, uv.y);
     v = clamp(along * across * streak * edge * 1.8, 0.0, 1.0);
   }
-  else if(T == 18){
+#elif TYPE == 18
+  {
     float dy = abs(uv.y - 0.5);
     float core = 1.0 - smoothstep(uP[0]*0.5, uP[0]*0.5 + aaw()*3.0, dy);
     float glow = exp(-dy / uP[1]) * 0.6;
@@ -361,7 +379,8 @@ float tmpl(vec2 uv, float t){
     float ends = smoothstep(0.0, uP[5] + 0.0001, uv.x) * smoothstep(0.0, uP[5] + 0.0001, 1.0 - uv.x);
     v = clamp((core + glow) * mix(1.0, n*1.4, uP[2]), 0.0, 1.0) * ends;
   }
-  else if(T == 19){
+#elif TYPE == 19
+  {
     float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
     float y = yMain(uv.x, uP[0], uP[1], tq);
     float d = abs(uv.y - y);
@@ -380,7 +399,8 @@ float tmpl(vec2 uv, float t){
     }
     v = clamp(v, 0.0, 1.0);
   }
-  else if(T == 20){
+#elif TYPE == 20
+  {
     float lw = uP[3]; float n = floor(uP[0]); float m = floor(uP[1]);
     float rotA = TAU * floor(uP[5]) * t / max(uDuration, 0.01);
     v = max(v, stroke(r - 0.95, lw)); v = max(v, stroke(r - 0.925, lw*0.6));
@@ -408,7 +428,8 @@ float tmpl(vec2 uv, float t){
       }
     }
   }
-  else if(T == 21){
+#elif TYPE == 21
+  {
     vec2 p = (uv - 0.5) * uP[0];
     vec2 cell = hexCell(p);
     vec2 cen = vec2(1.7320508 * (cell.x + cell.y * 0.5), 1.5 * cell.y);
@@ -422,11 +443,13 @@ float tmpl(vec2 uv, float t){
     float fillv = mix(0.35, h * pulse, uP[2]) * 0.35;
     v = clamp(line + glow * 0.6 + fillv, 0.0, 1.0);
   }
-  else if(T == 22){
+#elif TYPE == 22
+  {
     float rotA = TAU * floor(uP[4]) * t / max(uDuration, 0.01);
     float r1 = uP[1], r0 = uP[1] - uP[2];
     v = runeBand(r, fract(a01 - rotA / TAU), floor(uP[0]), r0, r1, uP[3]);
   }
+#endif
   return v;
 }
 float tmplP(vec2 uv, float t){
@@ -434,19 +457,22 @@ float tmplP(vec2 uv, float t){
   return tmpl(uv, t);
 }
 float evalT(vec2 uv, float t){
-  if(uSeamless == 1){
-    float x = uv.x, y = uv.y;
-    return tmplP(uv, t)*(1.0-x)*(1.0-y) + tmplP(uv - vec2(1,0), t)*x*(1.0-y) + tmplP(uv - vec2(0,1), t)*(1.0-x)*y + tmplP(uv - vec2(1,1), t)*x*y;
-  }
+#if SEAMLESS == 1
+  float x = uv.x, y = uv.y;
+  return tmplP(uv, t)*(1.0-x)*(1.0-y) + tmplP(uv - vec2(1,0), t)*x*(1.0-y) + tmplP(uv - vec2(0,1), t)*(1.0-x)*y + tmplP(uv - vec2(1,1), t)*x*y;
+#else
   return tmplP(uv, t);
+#endif
 }
 void main(){
   vec2 uv = (gl_FragCoord.xy - uOffset) / uRes;
   float v;
-  if(uLoop == 1){
-    float D = max(uDuration, 0.01); float tt = mod(uTime, D);
-    v = mix(evalT(uv, tt), evalT(uv, tt - D), tt / D);
-  } else v = evalT(uv, uTime);
+#if LOOP == 1
+  float D = max(uDuration, 0.01); float tt = mod(uTime, D);
+  v = mix(evalT(uv, tt), evalT(uv, tt - D), tt / D);
+#else
+  v = evalT(uv, uTime);
+#endif
   v = clamp(v, 0.0, 1.0);
   v = clamp((v - 0.5) * uContrast + 0.5 + uBright, 0.0, 1.0);
   v = pow(v, 1.0 / max(uGamma, 0.01));
@@ -557,18 +583,28 @@ const canvas = $('view');
 const gl = canvas.getContext('webgl2', {antialias:false, premultipliedAlpha:false});
 if(!gl){ status('WebGL2が使えないブラウザです'); throw new Error('no webgl2'); }
 const VS = '#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
-function prog(fsId){
+function progSrc(fsSrc){
   const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'compile failed'); return s; };
   const pr = gl.createProgram();
-  gl.attachShader(pr, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, mk(gl.FRAGMENT_SHADER, $(fsId).textContent.trim()));
+  gl.attachShader(pr, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, mk(gl.FRAGMENT_SHADER, fsSrc));
   gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr);
-  if(!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+  if(!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr) || 'link failed');
   const locs = {}; pr.loc = n => (n in locs) ? locs[n] : (locs[n] = gl.getUniformLocation(pr, n));
   return pr;
 }
-let PG, PN, PS;
-try { PG = prog('fs-gen'); PN = prog('fs-normal'); PS = prog('fs-show'); }
+const GEN_SRC = $('fs-gen').textContent.trim();
+const genCache = new Map();
+function genProg(type, seam, loop){
+  const key = type + ':' + seam + ':' + loop;
+  if(!genCache.has(key)){
+    const src = GEN_SRC.replace('#version 300 es', '#version 300 es\n#define TYPE ' + type + '\n#define SEAMLESS ' + seam + '\n#define LOOP ' + loop);
+    genCache.set(key, progSrc(src));
+  }
+  return genCache.get(key);
+}
+let PN, PS;
+try { PN = progSrc($('fs-normal').textContent.trim()); PS = progSrc($('fs-show').textContent.trim()); }
 catch(e){ status('シェーダーのエラー: ' + e.message.slice(0, 120)); console.error(e); throw e; }
 const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
@@ -608,13 +644,13 @@ const tileable = s => TEMPLATES[s.type].tile === true && !s.polar;
 // draw the generator into a target region
 function gen(s, tg, x, y, w, h, out, time){
   const T = TEMPLATES[s.type];
+  const PG = genProg(s.type, s.seamless && T.tile !== true ? 1 : 0, s.loop && !T.rot ? 1 : 0);
   gl.useProgram(PG); gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb); gl.viewport(x, y, w, h);
   const L = PG.loc;
   gl.uniform2f(L('uRes'), w, h); gl.uniform2f(L('uOffset'), x, y);
   gl.uniform1f(L('uTime'), time); gl.uniform1f(L('uDuration'), s.dur);
-  gl.uniform1i(L('uLoop'), s.loop && !T.rot ? 1 : 0); gl.uniform1i(L('uType'), s.type);
   gl.uniform1fv(L('uP'), new Float32Array(s.p)); gl.uniform1f(L('uSeed'), s.seed);
-  gl.uniform1i(L('uPolar'), s.polar ? 1 : 0); gl.uniform1i(L('uSeamless'), s.seamless && T.tile !== true ? 1 : 0);
+  gl.uniform1i(L('uPolar'), s.polar ? 1 : 0);
   gl.uniform1f(L('uBright'), s.bright); gl.uniform1f(L('uContrast'), s.contrast); gl.uniform1f(L('uGamma'), s.gamma);
   gl.uniform1i(L('uInvert'), s.invert ? 1 : 0); gl.uniform1f(L('uToon'), s.toon); gl.uniform1i(L('uMask'), +s.mask);
   gl.uniform1f(L('uMaskSoft'), s.maskSoft); gl.uniform1i(L('uOut'), out); gl.uniform1i(L('uAlphaMode'), +s.alphaMode);
@@ -632,6 +668,9 @@ function normalPass(hT, nT, s){
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 function render(){
+  try { renderInner(); } catch(e){ console.error(e); status('このテンプレートを描画できませんでした: ' + String(e.message || e).slice(0, 100)); }
+}
+function renderInner(){
   if(ui.view === 'normal'){ gen(st, tHeight, 0, 0, PREV, PREV, 1, st.time); normalPass(tHeight, tNormal, st); }
   else gen(st, tColor, 0, 0, PREV, PREV, 0, st.time);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
