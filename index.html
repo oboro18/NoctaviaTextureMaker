@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noctavia Texture Maker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet night workshop tool, precise and calm.
+   IDEA: an alchemist's workbench: the live texture is the glowing specimen, the panel is the bench of dials.
+   PICTURE: the large live WebGL preview itself, first and biggest.
+   COLOUR and TYPE: Noctavia black and deep purple, lavender accent; Cinzel for the brand only, system sans for controls.
+   LAYOUT: preview left, scrolling control panel right; stacks preview over panel below 900px. */
+:root{color-scheme:dark;--bg:#0c0912;--panel:#14101d;--line:#2e2442;--ink:#ece4fb;--mute:#9b8cb6;--acc:#b98cff;--acc2:#7c4dde;--field:#1c1628}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) 400px;height:100vh}
+.stage{display:flex;flex-direction:column;padding:16px;gap:12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#9a6cf5,#2f1460 72%);box-shadow:0 0 14px rgba(185,140,255,.45);flex:none}
+.brand h1{margin:0;font:600 18px/1.1 Cinzel,serif;letter-spacing:.08em}
+.brand p{margin:2px 0 0;color:var(--mute);font-size:12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:var(--field);border:0;padding:6px 10px;min-height:34px;cursor:pointer;color:var(--mute)}
+.seg button.on{background:var(--acc2);color:#fff}
+.seg button:focus-visible,.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.lbl{color:var(--mute);font-size:12px}
+.view{flex:1;display:grid;place-items:center;min-height:300px;position:relative}
+#view{width:min(100%,calc(100vh - 170px));aspect-ratio:1;border:1px solid var(--line);border-radius:10px;background:#000;display:block}
+.info{color:var(--mute);font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:900px){.app{grid-template-columns:1fr;height:auto}.stage{border-right:0;border-bottom:1px solid var(--line)}#view{width:min(100%,520px)}}
+</style>
+<div class="app">
+<section class="stage">
+  <div class="brand"><div class="mark"></div><div><h1>Noctavia Texture Maker</h1><p>エフェクト用テクスチャをブラウザで作る試作版</p></div></div>
+  <div class="bar">
+    <span class="lbl">表示</span>
+    <div class="seg" id="segView"><button data-v="color" class="on">カラー</button><button data-v="alpha">アルファ</button><button data-v="normal">ノーマル</button></div>
+    <span class="lbl">背景</span>
+    <div class="seg" id="segBg"><button data-v="0" class="on">チェック</button><button data-v="1">黒</button><button data-v="2">白</button></div>
+    <span class="lbl">タイル</span>
+    <div class="seg" id="segTile"><button data-v="1" class="on">1×1</button><button data-v="3">3×3</button></div>
+  </div>
+  <div class="view"><canvas id="view" width="768" height="768" aria-label="テクスチャのプレビュー"></canvas></div>
+  <div class="info"><span id="infoName">—</span><span id="status">準備中…</span></div>
+</section>
+
+<style>
+.panel{overflow-y:auto;background:var(--panel);padding:8px 14px 40px}
+details{border-bottom:1px solid var(--line);padding:6px 0}
+summary{cursor:pointer;font-weight:600;padding:8px 2px;list-style:none;display:flex;justify-content:space-between}
+summary::after{content:"＋";color:var(--mute)}details[open]>summary::after{content:"－"}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0 8px}
+.tabs button{flex:1;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 4px;min-height:34px;cursor:pointer;color:var(--mute);font-size:12px}
+.tabs button.on{border-color:var(--acc);color:var(--ink)}
+.tgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.tgrid button{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:4px;cursor:pointer;display:flex;flex-direction:column;gap:3px;align-items:stretch;font-size:11px;color:var(--mute);line-height:1.25}
+.tgrid button.on{border-color:var(--acc);color:var(--ink);box-shadow:0 0 0 1px var(--acc)}
+.tgrid img,.tgrid .ph{width:100%;aspect-ratio:1;border-radius:4px;background:#000;display:block}
+.row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4em;gap:8px;align-items:center;margin:6px 0}
+.row label{font-size:12px;color:var(--mute)}
+.row output{font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+select,input[type=number]{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:5px 6px;min-height:32px;width:100%}
+.check{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:13px}
+.check input{width:18px;height:18px;accent-color:var(--acc)}
+.btn{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:38px;cursor:pointer}
+.btn.pri{background:var(--acc2);border-color:var(--acc2);color:#fff;font-weight:600}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.btns .btn{flex:1}
+.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:6px 0}
+.presets button{height:30px;border-radius:6px;border:1px solid var(--line);cursor:pointer}
+.gbar{height:22px;border-radius:6px;border:1px solid var(--line);margin:8px 0}
+.stop{display:grid;grid-template-columns:42px minmax(0,1fr) 3em 34px;gap:6px;align-items:center;margin:4px 0}
+.stop input[type=color]{width:42px;height:32px;border:1px solid var(--line);border-radius:6px;background:none;padding:2px}
+.stop button{height:32px;border-radius:6px;border:1px solid var(--line);background:var(--field);cursor:pointer;color:var(--mute)}
+.note{color:var(--mute);font-size:12px;margin:4px 0 8px}
+h3{font-size:12px;color:var(--acc);margin:12px 0 2px;font-weight:600}
+</style>
+<aside class="panel" id="panel">
+  <details open><summary>テンプレート</summary>
+    <div class="tabs" id="tabs"></div>
+    <div class="tgrid" id="tgrid"></div>
+  </details>
+  <details open><summary>パラメータ</summary>
+    <div id="params"></div>
+    <div class="row"><label for="seed">シード</label><input type="range" id="seed" min="0" max="999" step="1"><output id="seedOut"></output></div>
+    <div class="btns"><button class="btn" id="rndSeed">シードをランダムに</button><button class="btn" id="resetP">初期値に戻す</button></div>
+  </details>
+  <details open><summary>加工</summary>
+    <div id="post"></div>
+    <label class="check"><input type="checkbox" id="invert">反転</label>
+    <label class="check"><input type="checkbox" id="polar">極座標変換（模様を円形に巻く）</label>
+    <label class="check"><input type="checkbox" id="seamless">シームレス化（上下左右をつなげる）</label>
+    <p class="note" id="seamNote">ノイズ系はもともと上下左右がつながるように作られています。</p>
+    <div class="row"><label for="mask">端のマスク</label><select id="mask"><option value="0">なし</option><option value="1">円形</option><option value="2">四角</option></select><span></span></div>
+  </details>
+  <details open><summary>色（グラデーションマップ）</summary>
+    <div class="presets" id="presets"></div>
+    <div class="gbar" id="gbar"></div>
+    <div id="stops"></div>
+    <div class="btns"><button class="btn" id="addStop">色を追加</button></div>
+    <div class="row"><label for="alphaMode">アルファ</label><select id="alphaMode"><option value="0">明るさ＝透明度</option><option value="1">不透明（色のみ）</option><option value="2">白黒（高さ）</option><option value="3">黒背景に合成</option></select><span></span></div>
+  </details>
+  <details open><summary>アニメーション</summary>
+    <div class="btns"><button class="btn pri" id="play">再生</button></div>
+    <div class="row"><label for="time">時間</label><input type="range" id="time" min="0" max="2" step="0.01"><output id="timeOut"></output></div>
+    <div class="row"><label for="dur">ループの長さ</label><input type="range" id="dur" min="0.5" max="8" step="0.1"><output id="durOut"></output></div>
+    <label class="check"><input type="checkbox" id="loop">ループさせる（最後と最初をつなげる）</label>
+  </details>
+  <details open><summary>書き出し</summary>
+    <div class="row"><label for="res">解像度</label><select id="res"><option>256</option><option>512</option><option selected>1024</option><option>2048</option></select><span></span></div>
+    <div class="btns"><button class="btn pri" id="savePng">PNGで保存</button></div>
+    <h3>ノーマルマップ</h3>
+    <div class="row"><label for="nStr">凹凸の強さ</label><input type="range" id="nStr" min="0.5" max="20" step="0.5"><output id="nStrOut"></output></div>
+    <label class="check"><input type="checkbox" id="nDX">DirectX形式（UE用・緑を反転）</label>
+    <div class="btns"><button class="btn" id="saveNormal">ノーマルマップを保存</button></div>
+    <h3>スプライトシート</h3>
+    <div class="row"><label for="sheetN">コマ数</label><select id="sheetN"><option value="2">2×2（4コマ）</option><option value="4" selected>4×4（16コマ）</option><option value="8">8×8（64コマ）</option></select><span></span></div>
+    <div class="row"><label for="sheetSize">シートの大きさ</label><select id="sheetSize"><option>1024</option><option selected>2048</option><option>4096</option></select><span></span></div>
+    <div class="btns"><button class="btn" id="saveSheet">スプライトシートを保存</button></div>
+    <p class="note">シートはループの長さを均等にコマ割りします。Niagaraでは SubUV（Sub Image Size）にコマ数を入れて使います。</p>
+  </details>
+  <details><summary>設定の保存・読み込み</summary>
+    <div class="btns"><button class="btn" id="saveJson">設定をJSONで保存</button><label class="btn" style="text-align:center">JSONを読み込む<input type="file" id="loadJson" accept=".json,application/json" hidden></label></div>
+    <p class="note">作ったテクスチャは自由に使えます。</p>
+  </details>
+</aside>
+</div>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(5,3,9,.82);display:none;place-items:center;padding:20px;z-index:10}
+.modal.on{display:grid}
+.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;max-width:min(92vw,720px);max-height:90vh;overflow:auto}
+.modal img{max-width:100%;max-height:60vh;display:block;margin:10px auto;background:repeating-conic-gradient(#2a2238 0 25%,#1a1424 0 50%) 0 0/24px 24px}
+</style>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle"><div class="box">
+  <strong id="mTitle">画像を保存</strong>
+  <p class="note">ファイルを直接保存できませんでした。画像を右クリック（スマホは長押し）して保存してください。</p>
+  <img id="mImg" alt="書き出したテクスチャ">
+  <div class="btns"><button class="btn" id="mClose">閉じる</button></div>
+</div></div>
+
+<script id="fs-gen" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+precision highp int;
+uniform vec2 uRes; uniform vec2 uOffset; uniform float uTime; uniform float uDuration;
+uniform int uLoop; uniform int uType; uniform float uP[8]; uniform float uSeed;
+uniform int uPolar; uniform int uSeamless; uniform float uBright; uniform float uContrast; uniform float uGamma;
+uniform int uInvert; uniform float uToon; uniform int uMask; uniform float uMaskSoft;
+uniform int uOut; uniform int uAlphaMode; uniform sampler2D uRamp;
+out vec4 fragColor;
+const float TAU = 6.28318530718;
+const float PI = 3.14159265359;
+
+vec3 hash33(vec3 p){
+  p = vec3(dot(p,vec3(127.1,311.7,74.7)), dot(p,vec3(269.5,183.3,246.1)), dot(p,vec3(113.5,271.9,124.6)));
+  return fract(sin(p + uSeed*0.61803) * 43758.5453123) * 2.0 - 1.0;
+}
+float hash12(vec2 p){
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031 + uSeed * 0.01371);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+// gradient noise, periodic in xy with period per
+float gnoise(vec3 p, vec2 per){
+  vec3 i = floor(p); vec3 f = fract(p);
+  vec3 u = f*f*f*(f*(f*6.0-15.0)+10.0);
+  #define GR(o) dot(hash33(vec3(mod(i.xy+(o).xy, per), i.z+(o).z)), f-(o))
+  float a = GR(vec3(0,0,0)), b = GR(vec3(1,0,0)), c = GR(vec3(0,1,0)), d = GR(vec3(1,1,0));
+  float e = GR(vec3(0,0,1)), g = GR(vec3(1,0,1)), h = GR(vec3(0,1,1)), k = GR(vec3(1,1,1));
+  return mix(mix(mix(a,b,u.x), mix(c,d,u.x), u.y), mix(mix(e,g,u.x), mix(h,k,u.x), u.y), u.z);
+}
+// mode 0 normal, 1 turbulence, 2 ridged
+float fbm(vec2 uv, vec2 sc, float t, int oct, float pers, int mode){
+  float s = 0.0, a = 0.5, norm = 0.0;
+  vec2 fr = max(vec2(1.0), floor(sc + 0.5));
+  for(int k = 0; k < 8; k++){
+    if(k >= oct) break;
+    float n = gnoise(vec3(uv*fr, t + float(k)*17.13), fr);
+    if(mode == 1) n = abs(n);
+    else if(mode == 2) { n = 1.0 - abs(n) * 1.6; n = n*n - 0.5; }
+    s += a * n; norm += a; a *= pers; fr *= 2.0;
+  }
+  return s / norm;
+}
+vec3 voronoi(vec2 uv, float sc, float t, float jit){
+  float n = max(1.0, floor(sc + 0.5));
+  vec2 p = uv * n; vec2 i = floor(p); vec2 f = fract(p);
+  float d1 = 8.0, d2 = 8.0, id = 0.0;
+  for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+    vec2 g = vec2(x, y); vec2 c = mod(i + g, n);
+    vec2 h = hash33(vec3(c, 7.0)).xy * 0.5 + 0.5;
+    vec2 o = mix(vec2(0.5), 0.5 + 0.5*sin(t + TAU*h), jit);
+    vec2 r = g + o - f; float d = dot(r, r);
+    if(d < d1){ d2 = d1; d1 = d; id = hash12(c); } else if(d < d2) d2 = d;
+  }
+  return vec3(sqrt(d1), sqrt(d2), id);
+}
+float aaw(){ return 2.0 / uRes.x; }
+float fillSD(float d, float soft, float outline){
+  if(outline > 0.0) d = abs(d) - outline * 0.5;
+  return 1.0 - smoothstep(-soft, aaw()*2.0, d);
+}
+float segD(vec2 p, vec2 a, vec2 b){ vec2 pa = p-a, ba = b-a; float h = clamp(dot(pa,ba)/dot(ba,ba), 0.0, 1.0); return length(pa - ba*h); }
+float stroke(float d, float w){ return 1.0 - smoothstep(w*0.5, w*0.5 + aaw()*2.0, abs(d)); }
+vec2 rot2(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(c*p.x - s*p.y, s*p.x + c*p.y); }
+float starSD(vec2 p, float n, float ro, float ri){
+  float sec = TAU / n;
+  float a = atan(p.x, p.y);
+  a = abs(mod(a + sec*0.5, sec) - sec*0.5);
+  vec2 q = length(p) * vec2(sin(a), cos(a));
+  vec2 A = vec2(0.0, ro); vec2 B = ri * vec2(sin(sec*0.5), cos(sec*0.5));
+  vec2 e = B - A; vec2 w = q - A;
+  float h = clamp(dot(w,e)/dot(e,e), 0.0, 1.0);
+  float d = length(w - e*h);
+  return (e.x*w.y - e.y*w.x) < 0.0 ? -d : d;
+}
+float polySD(vec2 p, float n, float R){
+  float sec = TAU / n;
+  float a = atan(p.x, p.y);
+  a = mod(a + sec*0.5, sec) - sec*0.5;
+  return length(p) * cos(a) - R * cos(sec*0.5);
+}
+float glyph(vec2 q, float h){
+  if(q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) return 0.0;
+  int b = int(h * 4095.0);
+  float w = 0.13, v = 0.0;
+  float sw = 0.1;
+  #define SG(ax,ay,bx,by) v = max(v, 1.0 - smoothstep(w*0.5, w*0.5+sw, segD(q, vec2(ax,ay), vec2(bx,by))))
+  if((b & 1) != 0 || (b & 126) == 0) SG(0.5,0.18,0.5,0.82);
+  if((b & 2) != 0) SG(0.22,0.32,0.78,0.32);
+  if((b & 4) != 0) SG(0.22,0.68,0.78,0.68);
+  if((b & 8) != 0) SG(0.22,0.18,0.78,0.82);
+  if((b & 16) != 0) SG(0.78,0.18,0.22,0.82);
+  if((b & 32) != 0) v = max(v, 1.0 - smoothstep(w*0.5, w*0.5+sw, abs(length(q-0.5) - 0.24)));
+  if((b & 64) != 0) SG(0.22,0.18,0.22,0.82);
+  return v;
+}
+float runeBand(float r, float a01, float N, float r0, float r1, float lw){
+  float v = 0.0;
+  float cell = floor(a01 * N);
+  vec2 q = vec2(fract(a01 * N), (r - r0) / (r1 - r0));
+  q = (q - 0.5) * vec2(1.25, 1.35) + 0.5;
+  v = glyph(q, hash12(vec2(cell, 3.7))) * step(r0, r) * step(r, r1);
+  v = max(v, stroke(r - r0 + 0.012, lw));
+  v = max(v, stroke(r - r1 - 0.012, lw));
+  return v;
+}
+float yMain(float x, float amp, float sc, float tq){
+  float taper = pow(max(sin(PI * clamp(x, 0.0, 1.0)), 0.0), 0.6);
+  return 0.5 + fbm(vec2(x, 0.5), vec2(sc, 1.0), tq * 7.31, 5, 0.55, 0) * amp * 2.2 * taper;
+}
+vec2 hexCell(vec2 p){
+  float q = (0.57735027 * p.x - 0.33333333 * p.y);
+  float r = 0.66666667 * p.y;
+  vec3 c = vec3(q, r, -q - r);
+  vec3 rc = floor(c + 0.5); vec3 d = abs(rc - c);
+  if(d.x > d.y && d.x > d.z) rc.x = -rc.y - rc.z; else if(d.y > d.z) rc.y = -rc.x - rc.z; else rc.z = -rc.x - rc.y;
+  return rc.xy;
+}
+
+float tmpl(vec2 uv, float t){
+  vec2 c = uv * 2.0 - 1.0; float r = length(c); float a01 = fract(atan(c.y, c.x) / TAU + 1.0);
+  float v = 0.0;
+  int T = uType;
+  if(T == 0){ v = fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 0) * 0.85 + 0.5; }
+  else if(T == 1){ v = fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 1) * 3.0; }
+  else if(T == 2){ v = pow(clamp(fbm(uv, vec2(uP[0]), t*uP[3], int(uP[1]), uP[2], 2) + 0.5, 0.0, 1.0), uP[4]); }
+  else if(T == 3){
+    vec3 vo = voronoi(uv, uP[0], t*uP[3]*2.0, uP[2]);
+    int m = int(uP[1] + 0.5);
+    if(m == 0) v = clamp(vo.x, 0.0, 1.0);
+    else if(m == 1) v = 1.0 - smoothstep(0.0, uP[4], vo.y - vo.x);
+    else v = vo.z;
+  }
+  else if(T == 4){
+    float tt = t*uP[3]; int o = int(uP[1]);
+    vec2 q = vec2(fbm(uv, vec2(uP[0]), tt, o, 0.5, 0), fbm(uv + vec2(0.37, 0.71), vec2(uP[0]), tt + 3.1, o, 0.5, 0));
+    vec2 w = vec2(fbm(uv + q*uP[2]*0.25, vec2(uP[0]), tt + 5.7, o, 0.5, 0), fbm(uv + q*uP[2]*0.25 + vec2(0.13,0.29), vec2(uP[0]), tt + 9.2, o, 0.5, 0));
+    v = fbm(uv + w*uP[2]*0.25, vec2(uP[0]), tt, o, 0.5, 0) * 0.9 + 0.5;
+  }
+  else if(T == 5){ v = fbm(uv + vec2(0.0, 0.0), vec2(uP[0], uP[1]), t*uP[3], int(uP[2]), 0.5, 0) * 0.9 + 0.5; }
+  else if(T == 6){
+    float tt = t*uP[3];
+    vec2 q = vec2(fbm(uv, vec2(uP[0]), tt, 3, 0.5, 0), fbm(uv + 0.5, vec2(uP[0]), tt + 4.0, 3, 0.5, 0));
+    float n = fbm(uv + q*uP[4]*0.2, vec2(uP[0]), tt, int(uP[1]), 0.5, 0);
+    v = pow(clamp(1.0 - abs(n) * 2.2, 0.0, 1.0), uP[2]);
+  }
+  else if(T == 7){ v = pow(clamp(1.0 - r / uP[0], 0.0, 1.0), uP[1]); }
+  else if(T == 8){ v = fillSD(r - uP[0], uP[1], uP[2]); }
+  else if(T == 9){
+    float f = floor(uP[5]);
+    float R = uP[0] + gnoise(vec3(a01*f, 0.5, t*0.6), vec2(f, 1.0)) * uP[4] * 2.0;
+    float w = uP[1];
+    v = smoothstep(R - w, R - w + 2.0*w*uP[2] + aaw()*2.0, r) * (1.0 - smoothstep(R + w - 2.0*w*uP[3] - aaw()*2.0, R + w, r));
+  }
+  else if(T == 10){ vec2 p = rot2(c, uP[5]*TAU); v = fillSD(starSD(p, floor(uP[0]), uP[1], uP[1]*uP[2]), uP[3], uP[4]); }
+  else if(T == 11){ vec2 p = rot2(c, uP[4]*TAU); v = fillSD(polySD(p, floor(uP[0]), uP[1]), uP[2], uP[3]); }
+  else if(T == 12){
+    float a = atan(c.y, c.x) + uP[4]*TAU;
+    float rays = pow(abs(cos(a * floor(uP[0]) * 0.5)), uP[1]) * pow(clamp(1.0 - r / uP[2], 0.0, 1.0), 1.6);
+    float core = pow(clamp(1.0 - r / max(uP[3], 0.001), 0.0, 1.0), 2.5);
+    v = clamp(rays + core, 0.0, 1.0);
+  }
+  else if(T == 13){
+    int m = int(uP[0] + 0.5); float x;
+    if(m == 0){ vec2 d = vec2(cos(uP[1]*TAU), sin(uP[1]*TAU)); x = dot(uv - 0.5, d) + 0.5; }
+    else if(m == 1) x = 1.0 - r;
+    else if(m == 2) x = fract(a01 + uP[1]);
+    else x = 1.0 - (abs(c.x) + abs(c.y)) * 0.5;
+    v = pow(clamp(x, 0.0, 1.0), uP[2]);
+  }
+  else if(T == 14){
+    float N = floor(uP[0]); float x = a01 * N; float cell = floor(x); float fr = fract(x);
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    float h1 = hash12(vec2(cell, tq)), h2 = hash12(vec2(cell + 31.7, tq)), h3 = hash12(vec2(cell + 77.1, tq));
+    float present = step(uP[3]*0.6, h1);
+    float w = uP[2] * mix(1.0, 0.2 + h2, uP[3]);
+    float e = 0.5 * w;
+    float line = 1.0 - smoothstep(e * (1.0 - uP[4]) - 0.001, e, abs(fr - 0.5));
+    float st = uP[1] + h3 * uP[3] * 0.35;
+    v = present * line * smoothstep(st, st + 0.12 + uP[4]*0.25, r);
+  }
+  else if(T == 15){
+    float N = floor(uP[0]); float x = a01 * N; float cell = floor(x); float fr = fract(x);
+    float h1 = hash12(vec2(cell, 1.3)), h2 = hash12(vec2(cell, 5.9)), h3 = hash12(vec2(cell, 9.1));
+    float cen = 0.5 + (h1 - 0.5) * 0.7;
+    float L = mix(uP[1], uP[2], h2);
+    float arc = (fr - cen) * TAU * r / N;
+    float th = uP[3] * (1.0 - smoothstep(uP[4], L, r));
+    float line = 1.0 - smoothstep(th*0.5, th*0.5 + aaw()*2.0, abs(arc));
+    v = line * step(uP[4], r) * (1.0 - smoothstep(L*0.85, L, r)) * (0.55 + 0.45*h3);
+  }
+  else if(T == 16){
+    float n = fbm(vec2(a01, 0.0), vec2(uP[0], 1.0), t*uP[4], int(uP[1]), 0.5, 0);
+    v = clamp((n * uP[2] + 0.5) * 1.35, 0.0, 1.0) * pow(clamp(1.0 - r, 0.0, 1.0), uP[3]);
+  }
+  else if(T == 17){
+    float along = pow(clamp(uv.x, 0.0, 1.0), uP[0]);
+    float across = pow(clamp(uv.y, 0.0, 1.0), uP[1]);
+    float n = fbm(uv - vec2(t*uP[4], 0.0), vec2(2.0, uP[3]), 0.0, 3, 0.5, 0) * 0.85 + 0.5;
+    float streak = mix(1.0, smoothstep(0.25, 0.75, n), uP[2]);
+    float edge = 1.0 - smoothstep(1.0 - 0.02 - 0.2*(1.0 - uP[5]), 1.0, uv.y);
+    v = clamp(along * across * streak * edge * 1.8, 0.0, 1.0);
+  }
+  else if(T == 18){
+    float dy = abs(uv.y - 0.5);
+    float core = 1.0 - smoothstep(uP[0]*0.5, uP[0]*0.5 + aaw()*3.0, dy);
+    float glow = exp(-dy / uP[1]) * 0.6;
+    float n = fbm(uv - vec2(t*uP[4], 0.0), vec2(uP[3], 2.0), t, 3, 0.5, 0) * 0.85 + 0.5;
+    float ends = smoothstep(0.0, uP[5] + 0.0001, uv.x) * smoothstep(0.0, uP[5] + 0.0001, 1.0 - uv.x);
+    v = clamp((core + glow) * mix(1.0, n*1.4, uP[2]), 0.0, 1.0) * ends;
+  }
+  else if(T == 19){
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    float y = yMain(uv.x, uP[0], uP[1], tq);
+    float d = abs(uv.y - y);
+    v = (1.0 - smoothstep(uP[2]*0.5, uP[2]*0.5 + aaw()*2.0, d)) + exp(-d / uP[3]) * 0.55;
+    for(int b = 0; b < 4; b++){
+      if(float(b) >= uP[4]) break;
+      float xs = 0.12 + 0.6 * hash12(vec2(float(b), tq + 0.5));
+      float len = 0.15 + 0.3 * hash12(vec2(float(b) + 9.0, tq));
+      float dir = (hash12(vec2(float(b) + 4.0, tq)) - 0.5) * 1.6;
+      float lx = uv.x - xs;
+      if(lx > 0.0 && lx < len){
+        float by = yMain(xs, uP[0], uP[1], tq) + lx * dir + fbm(vec2(uv.x, 0.25), vec2(uP[1]*2.0, 1.0), tq*3.3 + float(b)*11.0, 4, 0.5, 0) * uP[0] * lx * 2.5;
+        float bd = abs(uv.y - by); float fade = 1.0 - lx / len;
+        v += ((1.0 - smoothstep(uP[2]*0.35, uP[2]*0.35 + aaw()*2.0, bd)) + exp(-bd / (uP[3]*0.6)) * 0.4) * fade * 0.8;
+      }
+    }
+    v = clamp(v, 0.0, 1.0);
+  }
+  else if(T == 20){
+    float lw = uP[3]; float n = floor(uP[0]); float m = floor(uP[1]);
+    float rotA = TAU * floor(uP[5]) * t / max(uDuration, 0.01);
+    v = max(v, stroke(r - 0.95, lw)); v = max(v, stroke(r - 0.925, lw*0.6));
+    float ta = fract(a01 + rotA / TAU * 0.25);
+    float tick = (fract(ta * 72.0 + 0.5) - 0.5) * TAU * r / 72.0;
+    v = max(v, stroke(tick, lw*0.7) * step(0.928, r) * step(r, 0.947));
+    v = max(v, runeBand(r, fract(a01 - rotA / TAU), floor(uP[2]), 0.77, 0.9, lw));
+    float R = 0.74;
+    v = max(v, stroke(r - R, lw));
+    vec2 p = rot2(c, rotA * 0.5);
+    for(int i = 0; i < 12; i++){
+      if(float(i) >= n) break;
+      float a1 = TAU * float(i) / n + PI*0.5; float a2 = TAU * mod(float(i) + m, n) / n + PI*0.5;
+      v = max(v, stroke(segD(p, R*vec2(cos(a1), sin(a1)), R*vec2(cos(a2), sin(a2))), lw));
+    }
+    float ri = R * cos(PI * m / n);
+    v = max(v, stroke(r - ri, lw*0.8));
+    if(uP[4] > 0.01){
+      float r1 = ri * 0.82, r0 = r1 - 0.09 * uP[4] - 0.03;
+      if(r0 > 0.08){
+        v = max(v, runeBand(r, fract(a01 + rotA / TAU * 1.5), floor(uP[2] * 0.6), r0, r1, lw*0.8) * uP[4]);
+        vec2 pp = rot2(c, -rotA);
+        v = max(v, fillSD(starSD(pp, n, r0 * 0.8, r0 * 0.35), 0.0, lw) * uP[4]);
+        v = max(v, fillSD(r - 0.035, 0.01, 0.0) * uP[4]);
+      }
+    }
+  }
+  else if(T == 21){
+    vec2 p = (uv - 0.5) * uP[0];
+    vec2 cell = hexCell(p);
+    vec2 cen = vec2(1.7320508 * (cell.x + cell.y * 0.5), 1.5 * cell.y);
+    vec2 l = abs(p - cen);
+    float dist = max(l.x, l.x * 0.5 + l.y * 0.8660254);
+    float edge = 0.8660254 - dist;
+    float h = hash12(cell);
+    float pulse = 0.5 + 0.5 * sin(t * uP[4] * TAU * 0.5 + h * TAU);
+    float line = 1.0 - smoothstep(uP[1]*0.5, uP[1]*0.5 + 0.03, edge);
+    float glow = exp(-edge / 0.12) * uP[3];
+    float fillv = mix(0.35, h * pulse, uP[2]) * 0.35;
+    v = clamp(line + glow * 0.6 + fillv, 0.0, 1.0);
+  }
+  else if(T == 22){
+    float rotA = TAU * floor(uP[4]) * t / max(uDuration, 0.01);
+    float r1 = uP[1], r0 = uP[1] - uP[2];
+    v = runeBand(r, fract(a01 - rotA / TAU), floor(uP[0]), r0, r1, uP[3]);
+  }
+  return v;
+}
+float tmplP(vec2 uv, float t){
+  if(uPolar == 1){ vec2 c = uv * 2.0 - 1.0; uv = vec2(fract(atan(c.y, c.x) / TAU + 1.0), length(c)); }
+  return tmpl(uv, t);
+}
+float evalT(vec2 uv, float t){
+  if(uSeamless == 1){
+    float x = uv.x, y = uv.y;
+    return tmplP(uv, t)*(1.0-x)*(1.0-y) + tmplP(uv - vec2(1,0), t)*x*(1.0-y) + tmplP(uv - vec2(0,1), t)*(1.0-x)*y + tmplP(uv - vec2(1,1), t)*x*y;
+  }
+  return tmplP(uv, t);
+}
+void main(){
+  vec2 uv = (gl_FragCoord.xy - uOffset) / uRes;
+  float v;
+  if(uLoop == 1){
+    float D = max(uDuration, 0.01); float tt = mod(uTime, D);
+    v = mix(evalT(uv, tt), evalT(uv, tt - D), tt / D);
+  } else v = evalT(uv, uTime);
+  v = clamp(v, 0.0, 1.0);
+  v = clamp((v - 0.5) * uContrast + 0.5 + uBright, 0.0, 1.0);
+  v = pow(v, 1.0 / max(uGamma, 0.01));
+  if(uInvert == 1) v = 1.0 - v;
+  if(uToon >= 2.0) v = floor(v * uToon * 0.9999) / (uToon - 1.0);
+  if(uMask == 1){ float rr = length(uv * 2.0 - 1.0); v *= 1.0 - smoothstep(1.0 - uMaskSoft - 0.001, 1.0, rr); }
+  else if(uMask == 2){ vec2 e = min(uv, 1.0 - uv) * 2.0; v *= smoothstep(0.0, uMaskSoft + 0.001, min(e.x, e.y)); }
+  v = clamp(v, 0.0, 1.0);
+  if(uOut == 1){ fragColor = vec4(v, v, v, 1.0); return; }
+  vec3 col = texture(uRamp, vec2(v * 0.996 + 0.002, 0.5)).rgb;
+  if(uAlphaMode == 0) fragColor = vec4(col, v);
+  else if(uAlphaMode == 1) fragColor = vec4(col, 1.0);
+  else if(uAlphaMode == 2) fragColor = vec4(vec3(v), 1.0);
+  else fragColor = vec4(col * v, 1.0);
+}
+</script>
+<script id="fs-normal" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform sampler2D uH; uniform vec2 uTexel; uniform float uStr; uniform int uDX;
+out vec4 fragColor;
+void main(){
+  vec2 uv = gl_FragCoord.xy * uTexel;
+  float l = texture(uH, uv - vec2(uTexel.x, 0.0)).r, rr = texture(uH, uv + vec2(uTexel.x, 0.0)).r;
+  float d = texture(uH, uv - vec2(0.0, uTexel.y)).r, u = texture(uH, uv + vec2(0.0, uTexel.y)).r;
+  vec3 n = normalize(vec3((l - rr) * uStr, (d - u) * uStr, 1.0));
+  if(uDX == 1) n.y = -n.y;
+  fragColor = vec4(n * 0.5 + 0.5, 1.0);
+}
+</script>
+<script id="fs-show" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform sampler2D uTex; uniform vec2 uCanvas; uniform float uTiles; uniform int uChan; uniform int uBg;
+out vec4 fragColor;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uCanvas;
+  vec4 c = texture(uTex, fract(uv * uTiles));
+  vec3 bg;
+  if(uBg == 0){ vec2 q = floor(gl_FragCoord.xy / (uCanvas.x / 32.0)); bg = mod(q.x + q.y, 2.0) < 1.0 ? vec3(0.13,0.1,0.18) : vec3(0.21,0.17,0.28); }
+  else if(uBg == 1) bg = vec3(0.0); else bg = vec3(1.0);
+  vec3 o;
+  if(uChan == 0) o = mix(bg, c.rgb, c.a);
+  else if(uChan == 1) o = c.rgb;
+  else o = vec3(c.a);
+  fragColor = vec4(o, 1.0);
+}
+</script>
+
+<script>
+{
+const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣']];
+const S = (label, min, max, def, step, extra) => Object.assign({label, min, max, def, step: step ?? 0.01}, extra || {});
+const I = (label, min, max, def, step) => S(label, min, max, def, step || 1, {int: true});
+const O = (label, opts, def) => ({label, opts, def, min: 0, max: opts.length - 1, step: 1, int: true});
+const NOISE4 = [I('スケール',1,16,4), I('オクターブ',1,8,5), S('粗さ',0.2,0.9,0.5), S('変化の速さ',0,2,0.5)];
+const TEMPLATES = [
+  {id:'clouds', name:'クラウド', cat:'noise', tile:true, params:NOISE4},
+  {id:'turb', name:'タービュランス', cat:'noise', tile:true, params:NOISE4},
+  {id:'ridged', name:'リッジ', cat:'noise', tile:true, params:[...NOISE4, S('鋭さ',1,4,2)]},
+  {id:'voronoi', name:'ボロノイ', cat:'noise', tile:true, params:[I('スケール',1,24,6), O('モード',['距離','ひび割れ','セル'],0), S('ゆらぎ',0,1,1), S('速さ',0,2,0.5), S('線の太さ',0.01,0.3,0.06)]},
+  {id:'warp', name:'流体', cat:'noise', tile:true, params:[I('スケール',1,12,3), I('オクターブ',1,8,5), S('歪み',0,4,1.5), S('速さ',0,2,0.3)]},
+  {id:'streak', name:'ストリーク', cat:'noise', tile:true, params:[I('横スケール',1,8,2), I('縦スケール',1,64,24), I('オクターブ',1,6,3), S('速さ',0,2,0.5)]},
+  {id:'electric', name:'エレクトリック', cat:'noise', tile:true, params:[I('スケール',1,12,3), I('オクターブ',1,6,4), S('鋭さ',1,40,12,0.5), S('速さ',0,3,1), S('歪み',0,3,1)]},
+  {id:'glow', name:'グロー', cat:'shape', params:[S('半径',0.05,1,0.9), S('減衰',0.3,8,2)]},
+  {id:'circle', name:'円', cat:'shape', params:[S('半径',0.05,1,0.7), S('ぼかし',0,0.5,0.02), S('フチの太さ（0で塗り）',0,0.5,0)]},
+  {id:'ring', name:'衝撃波リング', cat:'shape', params:[S('半径',0.1,0.95,0.7), S('太さ',0.01,0.5,0.12), S('内側ぼかし',0,1,1), S('外側ぼかし',0,1,0.1), S('ゆがみ',0,0.2,0.03,0.005), I('ゆがみの細かさ',1,32,8)]},
+  {id:'star', name:'星', cat:'shape', params:[I('とがりの数',3,12,5), S('大きさ',0.1,1,0.85), S('くびれ',0.1,0.95,0.45), S('ぼかし',0,0.3,0.01), S('フチ（0で塗り）',0,0.3,0), S('回転',0,1,0)]},
+  {id:'polygon', name:'多角形', cat:'shape', params:[I('角の数',3,12,6), S('大きさ',0.1,1,0.8), S('ぼかし',0,0.3,0.01), S('フチ（0で塗り）',0,0.3,0.04), S('回転',0,1,0)]},
+  {id:'flare', name:'十字フレア', cat:'shape', params:[I('光線の数',2,16,4,2), S('光線の細さ',1,200,60,1), S('光線の長さ',0.1,1,0.95), S('中心の大きさ',0,1,0.35), S('回転',0,1,0)]},
+  {id:'gradient', name:'グラデーション', cat:'shape', params:[O('モード',['線形','円形','角度','ひし形'],0), S('回転',0,1,0), S('カーブ',0.2,5,1)]},
+  {id:'speed', name:'集中線', cat:'radial', params:[I('本数',16,360,120), S('中心の空き',0,0.9,0.35), S('線の太さ',0.05,1,0.35), S('ばらつき',0,1,0.7), S('ぼかし',0,1,0.4), S('チラつき（fps）',0,30,12,1)]},
+  {id:'sparks', name:'スパーク', cat:'radial', params:[I('本数',4,96,32), S('最短の長さ',0,1,0.3), S('最長の長さ',0.1,1,0.95), S('太さ',0.002,0.05,0.012,0.001), S('中心の空き',0,0.5,0.05)]},
+  {id:'godrays', name:'放射光', cat:'radial', params:[I('筋の数',2,64,16), I('オクターブ',1,6,3), S('コントラスト',0.5,4,1.6), S('減衰',0.2,6,1), S('速さ',0,2,0.3)]},
+  {id:'slash', name:'スラッシュ軌跡', cat:'radial', tile:'x', params:[S('先端の強さ',0.2,6,1), S('外側への寄り',0.2,8,1.2), S('筋の量',0,1,0.6), I('筋の細かさ',2,64,20), S('流れる速さ',0,2,0.5), S('フチのキレ',0,1,0.6)]},
+  {id:'beam', name:'ビーム', cat:'radial', tile:'x', params:[S('芯の太さ',0.005,0.3,0.05,0.005), S('グロー',0.01,0.5,0.12), S('ノイズ量',0,1,0.4), I('ノイズの細かさ',1,16,4), S('流れる速さ',0,4,1.5), S('端のフェード',0,0.5,0)]},
+  {id:'lightning', name:'稲妻', cat:'radial', params:[S('振れ幅',0,0.4,0.18), I('細かさ',1,16,6), S('芯の太さ',0.002,0.05,0.008,0.001), S('グロー',0.005,0.2,0.04,0.005), I('枝の数',0,4,2), S('切り替え（fps）',0,30,10,1)]},
+  {id:'magic', name:'魔法陣', cat:'magic', rot:true, params:[I('星の頂点数',3,12,6), I('星のとび',1,5,2), I('文字の数',8,64,28), S('線の太さ',0.002,0.03,0.008,0.001), S('内側の装飾',0,1,0.7), I('1ループの回転数',-3,3,1)]},
+  {id:'hex', name:'ヘックスシールド', cat:'magic', params:[S('スケール',2,30,8,0.5), S('線の太さ',0.01,0.3,0.06), S('セルの明暗',0,1,0.5), S('グロー',0,1,0.5), S('明滅の速さ',0,3,0.8)]},
+  {id:'runes', name:'ルーンの輪', cat:'magic', rot:true, params:[I('文字の数',8,64,24), S('外側の半径',0.3,0.95,0.8), S('帯の太さ',0.05,0.4,0.16), S('線の太さ',0.002,0.03,0.01,0.001), I('1ループの回転数',-3,3,1)]},
+];
+const PRESETS = {
+  'Noctavia':[[0,'#000000'],[0.45,'#3c1a73'],[0.75,'#b98cff'],[1,'#ffffff']],
+  '白黒':[[0,'#000000'],[1,'#ffffff']],
+  '炎':[[0,'#000000'],[0.35,'#7a0b00'],[0.6,'#ff5a00'],[0.85,'#ffd34d'],[1,'#ffffff']],
+  '電撃':[[0,'#000000'],[0.4,'#0a2a8c'],[0.7,'#2f8cff'],[0.9,'#a8e6ff'],[1,'#ffffff']],
+  '氷':[[0,'#000814'],[0.5,'#1b5f8c'],[0.85,'#9fe8ff'],[1,'#ffffff']],
+  '毒':[[0,'#000000'],[0.5,'#1e6b00'],[0.8,'#8cff3a'],[1,'#f4ffd0']],
+  '血':[[0,'#000000'],[0.5,'#5a0016'],[0.8,'#e0204a'],[1,'#ffd0dc']],
+  '金':[[0,'#000000'],[0.45,'#5c3a00'],[0.75,'#e0a526'],[1,'#fff6d0']],
+};
+const POST = [
+  ['bright','明るさ',-1,1,0.01],['contrast','コントラスト',0,4,0.01],['gamma','ガンマ',0.2,4,0.01],
+  ['toon','トゥーン階調（0でオフ）',0,8,1],['maskSoft','マスクのぼかし',0,1,0.01],
+];
+const DEFAULT = {type:0, p:null, seed:0, bright:0, contrast:1, gamma:1, toon:0, invert:false, polar:false, seamless:false, mask:0, maskSoft:0.3,
+  stops:PRESETS['Noctavia'].map(s => s.slice()), alphaMode:0, time:0, dur:2, loop:true, res:1024, nStr:6, nDX:true, sheetN:4, sheetSize:2048};
+const defP = i => { const p = TEMPLATES[i].params.map(q => q.def); while(p.length < 8) p.push(0); return p; };
+let st;
+try { st = JSON.parse(localStorage.getItem('noctavia-tex') || 'null'); } catch(e) { st = null; }
+st = Object.assign({}, DEFAULT, st || {});
+if(!TEMPLATES[st.type]) st.type = 0;
+if(!Array.isArray(st.p) || st.p.length !== 8) st.p = defP(st.type);
+const ui = {view:'color', bg:0, tiles:1, playing:false, cat:TEMPLATES[st.type].cat};
+const $ = id => document.getElementById(id);
+const status = t => { $('status').textContent = t; };
+
+/* ---------- WebGL ---------- */
+const canvas = $('view');
+const gl = canvas.getContext('webgl2', {antialias:false, premultipliedAlpha:false});
+if(!gl){ status('WebGL2が使えないブラウザです'); throw new Error('no webgl2'); }
+const VS = '#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+function prog(fsId){
+  const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, mk(gl.FRAGMENT_SHADER, $(fsId).textContent.trim()));
+  gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+  const locs = {}; pr.loc = n => (n in locs) ? locs[n] : (locs[n] = gl.getUniformLocation(pr, n));
+  return pr;
+}
+let PG, PN, PS;
+try { PG = prog('fs-gen'); PN = prog('fs-normal'); PS = prog('fs-show'); }
+catch(e){ status('シェーダーのエラー: ' + e.message.slice(0, 120)); console.error(e); throw e; }
+const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+function target(w, h){
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return {tex, fb, w, h, free(){ gl.deleteTexture(tex); gl.deleteFramebuffer(fb); }};
+}
+const PREV = 512;
+const tColor = target(PREV, PREV), tHeight = target(PREV, PREV), tNormal = target(PREV, PREV);
+const rampTex = gl.createTexture();
+function updateRamp(){
+  const stops = st.stops.slice().sort((a, b) => a[0] - b[0]);
+  const rgb = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+  const data = new Uint8Array(256 * 4);
+  for(let i = 0; i < 256; i++){
+    const x = i / 255; let k = 0;
+    while(k < stops.length - 1 && stops[k + 1][0] < x) k++;
+    const a = stops[k], b = stops[Math.min(k + 1, stops.length - 1)];
+    const f = b[0] > a[0] ? Math.min(1, Math.max(0, (x - a[0]) / (b[0] - a[0]))) : 0;
+    const ca = rgb(a[1]), cb = rgb(b[1]);
+    const c = x <= stops[0][0] ? rgb(stops[0][1]) : x >= stops[stops.length-1][0] ? rgb(stops[stops.length-1][1]) : ca.map((v, j) => v + (cb[j] - v) * f);
+    data.set([c[0], c[1], c[2], 255], i * 4);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, rampTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  $('gbar').style.background = 'linear-gradient(90deg,' + stops.map(s => s[1] + ' ' + (s[0]*100).toFixed(1) + '%').join(',') + ')';
+}
+const tileable = s => TEMPLATES[s.type].tile === true && !s.polar;
+// draw the generator into a target region
+function gen(s, tg, x, y, w, h, out, time){
+  const T = TEMPLATES[s.type];
+  gl.useProgram(PG); gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb); gl.viewport(x, y, w, h);
+  const L = PG.loc;
+  gl.uniform2f(L('uRes'), w, h); gl.uniform2f(L('uOffset'), x, y);
+  gl.uniform1f(L('uTime'), time); gl.uniform1f(L('uDuration'), s.dur);
+  gl.uniform1i(L('uLoop'), s.loop && !T.rot ? 1 : 0); gl.uniform1i(L('uType'), s.type);
+  gl.uniform1fv(L('uP'), new Float32Array(s.p)); gl.uniform1f(L('uSeed'), s.seed);
+  gl.uniform1i(L('uPolar'), s.polar ? 1 : 0); gl.uniform1i(L('uSeamless'), s.seamless && T.tile !== true ? 1 : 0);
+  gl.uniform1f(L('uBright'), s.bright); gl.uniform1f(L('uContrast'), s.contrast); gl.uniform1f(L('uGamma'), s.gamma);
+  gl.uniform1i(L('uInvert'), s.invert ? 1 : 0); gl.uniform1f(L('uToon'), s.toon); gl.uniform1i(L('uMask'), +s.mask);
+  gl.uniform1f(L('uMaskSoft'), s.maskSoft); gl.uniform1i(L('uOut'), out); gl.uniform1i(L('uAlphaMode'), +s.alphaMode);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rampTex); gl.uniform1i(L('uRamp'), 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function normalPass(hT, nT, s){
+  gl.bindTexture(gl.TEXTURE_2D, hT.tex);
+  const wrap = (tileable(s) || s.seamless) ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  gl.useProgram(PN); gl.bindFramebuffer(gl.FRAMEBUFFER, nT.fb); gl.viewport(0, 0, nT.w, nT.h);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, hT.tex);
+  gl.uniform1i(PN.loc('uH'), 0); gl.uniform2f(PN.loc('uTexel'), 1 / nT.w, 1 / nT.h);
+  gl.uniform1f(PN.loc('uStr'), s.nStr * (nT.w / 512)); gl.uniform1i(PN.loc('uDX'), s.nDX ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function render(){
+  if(ui.view === 'normal'){ gen(st, tHeight, 0, 0, PREV, PREV, 1, st.time); normalPass(tHeight, tNormal, st); }
+  else gen(st, tColor, 0, 0, PREV, PREV, 0, st.time);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const size = Math.max(64, Math.min(1024, Math.round(canvas.clientWidth * dpr)));
+  if(canvas.width !== size){ canvas.width = size; canvas.height = size; }
+  gl.useProgram(PS); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, size, size);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ui.view === 'normal' ? tNormal.tex : tColor.tex);
+  gl.uniform1i(PS.loc('uTex'), 0); gl.uniform2f(PS.loc('uCanvas'), size, size); gl.uniform1f(PS.loc('uTiles'), ui.tiles);
+  gl.uniform1i(PS.loc('uChan'), ui.view === 'alpha' ? 2 : ui.view === 'normal' ? 1 : 0); gl.uniform1i(PS.loc('uBg'), ui.bg);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function readTarget(tg){
+  gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb);
+  const px = new Uint8Array(tg.w * tg.h * 4);
+  gl.readPixels(0, 0, tg.w, tg.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const c = document.createElement('canvas'); c.width = tg.w; c.height = tg.h;
+  const ctx = c.getContext('2d'); const img = ctx.createImageData(tg.w, tg.h); const row = tg.w * 4;
+  for(let y = 0; y < tg.h; y++) img.data.set(px.subarray((tg.h - 1 - y) * row, (tg.h - y) * row), y * row);
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+/* ---------- saving ---------- */
+let downloads = null;
+if(window.claude && typeof window.claude.use === 'function'){
+  window.claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
+}
+async function deliver(c, filename){
+  if(downloads){
+    try {
+      const blob = await new Promise(r => c.toBlob(r, filename.endsWith('.json') ? undefined : 'image/png'));
+      await downloads.save({filename, data: blob});
+      status('保存しました: ' + filename); return;
+    } catch(e){
+      if(e && e.code === 'declined'){ status('保存をキャンセルしました'); return; }
+      if(e && e.code === 'rate_limited'){ status('少し待ってからもう一度押してください'); return; }
+    }
+  }
+  // Outside Claude (e.g. GitHub Pages) a normal browser download works.
+  if(!(window.claude && typeof window.claude.use === 'function')){
+    try {
+      const blob = filename.endsWith('.json') ? new Blob([c], {type: 'application/json'}) : await new Promise(r => c.toBlob(r, 'image/png'));
+      const url = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), {href: url, download: filename});
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      status('保存しました: ' + filename); return;
+    } catch(e){ console.error(e); }
+  }
+  if(typeof c === 'string'){ status('この表示では保存できませんでした'); return; }
+  $('mImg').src = c.toDataURL('image/png'); $('mTitle').textContent = filename; $('modal').classList.add('on');
+  status('画像を表示しました');
+}
+$('mClose').onclick = () => $('modal').classList.remove('on');
+const baseName = () => 'Noctavia_' + TEMPLATES[st.type].id + '_s' + st.seed;
+$('savePng').onclick = async () => {
+  const R = +st.res; status('書き出し中…');
+  const tg = target(R, R); gen(st, tg, 0, 0, R, R, 0, st.time);
+  const c = readTarget(tg); tg.free(); await deliver(c, baseName() + '_' + R + '.png');
+};
+$('saveNormal').onclick = async () => {
+  const R = +st.res; status('ノーマルマップを書き出し中…');
+  const h = target(R, R), n = target(R, R);
+  gen(st, h, 0, 0, R, R, 1, st.time); normalPass(h, n, st);
+  const c = readTarget(n); h.free(); n.free(); await deliver(c, baseName() + '_normal_' + R + '.png');
+};
+$('saveSheet').onclick = async () => {
+  const N = +st.sheetN, Z = +st.sheetSize, F = Z / N; status('スプライトシートを書き出し中…');
+  const tg = target(Z, Z); gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  for(let i = 0; i < N * N; i++){
+    const col = i % N, row = Math.floor(i / N);
+    gen(st, tg, col * F, Z - (row + 1) * F, F, F, 0, (i / (N * N)) * st.dur);
+  }
+  const c = readTarget(tg); tg.free(); await deliver(c, baseName() + '_sheet' + N + 'x' + N + '_' + Z + '.png');
+};
+$('saveJson').onclick = async () => {
+  const text = JSON.stringify(st, null, 2);
+  if(downloads){ try { await downloads.save({filename: baseName() + '.json', data: text}); status('設定を保存しました'); return; } catch(e){ if(e && e.code === 'declined'){ status('保存をキャンセルしました'); return; } } }
+  if(!(window.claude && typeof window.claude.use === 'function')){ await deliver(text, baseName() + '.json'); return; }
+  try { await navigator.clipboard.writeText(text); status('設定をクリップボードにコピーしました'); } catch(e){ status('この表示では保存できませんでした'); }
+};
+$('loadJson').onchange = async e => {
+  const f = e.target.files[0]; if(!f) return;
+  try { const j = JSON.parse(await f.text()); st = Object.assign({}, DEFAULT, j); if(!TEMPLATES[st.type]) st.type = 0;
+    if(!Array.isArray(st.p) || st.p.length !== 8) st.p = defP(st.type); ui.cat = TEMPLATES[st.type].cat; syncAll(); status('設定を読み込みました'); }
+  catch(err){ status('JSONを読み込めませんでした'); }
+  e.target.value = '';
+};
+
+/* ---------- UI ---------- */
+let dirty = true;
+const touch = () => { dirty = true; try { localStorage.setItem('noctavia-tex', JSON.stringify(st)); } catch(e){} };
+const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : (+v).toFixed(step < 0.01 ? 3 : 2);
+function rangeRow(id, label, min, max, step, value, onInput, opts){
+  const row = document.createElement('div'); row.className = 'row';
+  const lb = document.createElement('label'); lb.htmlFor = id; lb.textContent = label; row.appendChild(lb);
+  if(opts){
+    const sel = document.createElement('select'); sel.id = id;
+    opts.forEach((o, i) => { const op = document.createElement('option'); op.value = i; op.textContent = o; sel.appendChild(op); });
+    sel.value = Math.round(value); sel.onchange = () => onInput(+sel.value);
+    row.appendChild(sel); row.appendChild(document.createElement('span'));
+  } else {
+    const inp = document.createElement('input'); inp.type = 'range'; inp.id = id; inp.min = min; inp.max = max; inp.step = step; inp.value = value;
+    const out = document.createElement('output'); out.textContent = fmt(value, step);
+    inp.oninput = () => { out.textContent = fmt(inp.value, step); onInput(+inp.value); };
+    row.appendChild(inp); row.appendChild(out);
+  }
+  return row;
+}
+function buildTabs(){
+  $('tabs').innerHTML = '';
+  CATS.forEach(([k, n]) => { const b = document.createElement('button'); b.textContent = n; b.className = ui.cat === k ? 'on' : '';
+    b.onclick = () => { ui.cat = k; buildTabs(); buildGrid(); }; $('tabs').appendChild(b); });
+}
+const thumbs = [];
+function buildGrid(){
+  const g = $('tgrid'); g.innerHTML = '';
+  TEMPLATES.forEach((T, i) => {
+    if(T.cat !== ui.cat) return;
+    const b = document.createElement('button'); b.className = i === st.type ? 'on' : '';
+    const im = thumbs[i] ? Object.assign(document.createElement('img'), {src: thumbs[i], alt: ''}) : Object.assign(document.createElement('div'), {className: 'ph'});
+    const sp = document.createElement('span'); sp.textContent = T.name;
+    b.appendChild(im); b.appendChild(sp);
+    b.onclick = () => { st.type = i; st.p = defP(i); syncAll(); touch(); };
+    g.appendChild(b);
+  });
+}
+function buildParams(){
+  const box = $('params'); box.innerHTML = '';
+  TEMPLATES[st.type].params.forEach((q, k) => box.appendChild(rangeRow('p' + k, q.label, q.min, q.max, q.step, st.p[k], v => { st.p[k] = v; touch(); }, q.opts)));
+  $('seed').value = st.seed; $('seedOut').textContent = st.seed;
+  $('infoName').textContent = TEMPLATES[st.type].name + '（' + CATS.find(c => c[0] === TEMPLATES[st.type].cat)[1] + '）';
+  const T = TEMPLATES[st.type];
+  $('seamNote').textContent = T.tile === true ? 'このテンプレートはもともと上下左右がつながります（極座標変換中を除く）。' : T.tile === 'x' ? '横方向はもともとつながります。縦もつなげたいときはオンにしてください。' : '形のテンプレートでは、端どうしを混ぜてつなげます。';
+}
+function buildPost(){
+  const box = $('post'); box.innerHTML = '';
+  POST.forEach(([k, label, min, max, step]) => box.appendChild(rangeRow('post_' + k, label, min, max, step, st[k], v => { st[k] = v; touch(); })));
+}
+function buildStops(){
+  const box = $('stops'); box.innerHTML = '';
+  st.stops.forEach((s, i) => {
+    const row = document.createElement('div'); row.className = 'stop';
+    const col = document.createElement('input'); col.type = 'color'; col.value = s[1]; col.setAttribute('aria-label', '色 ' + (i + 1));
+    const pos = document.createElement('input'); pos.type = 'range'; pos.min = 0; pos.max = 1; pos.step = 0.01; pos.value = s[0]; pos.setAttribute('aria-label', '位置 ' + (i + 1));
+    const out = document.createElement('output'); out.textContent = Math.round(s[0] * 100) + '%';
+    const del = document.createElement('button'); del.textContent = '×'; del.setAttribute('aria-label', 'この色を削除'); del.disabled = st.stops.length <= 2;
+    col.oninput = () => { s[1] = col.value; updateRamp(); touch(); };
+    pos.oninput = () => { s[0] = +pos.value; out.textContent = Math.round(s[0] * 100) + '%'; updateRamp(); touch(); };
+    del.onclick = () => { st.stops.splice(i, 1); buildStops(); updateRamp(); touch(); };
+    row.append(col, pos, out, del); box.appendChild(row);
+  });
+}
+function buildPresets(){
+  const box = $('presets'); box.innerHTML = '';
+  Object.entries(PRESETS).forEach(([name, stops]) => {
+    const b = document.createElement('button'); b.title = name; b.setAttribute('aria-label', 'グラデーション: ' + name);
+    b.style.background = 'linear-gradient(90deg,' + stops.map(s => s[1] + ' ' + s[0]*100 + '%').join(',') + ')';
+    b.onclick = () => { st.stops = stops.map(s => s.slice()); buildStops(); updateRamp(); touch(); };
+    box.appendChild(b);
+  });
+}
+function syncAll(){
+  buildTabs(); buildGrid(); buildParams(); buildPost(); buildStops(); updateRamp();
+  $('invert').checked = st.invert; $('polar').checked = st.polar; $('seamless').checked = st.seamless; $('mask').value = st.mask;
+  $('alphaMode').value = st.alphaMode; $('time').max = st.dur; $('time').value = st.time; $('timeOut').textContent = (+st.time).toFixed(2) + '秒';
+  $('dur').value = st.dur; $('durOut').textContent = (+st.dur).toFixed(1) + '秒'; $('loop').checked = st.loop;
+  $('res').value = st.res; $('nStr').value = st.nStr; $('nStrOut').textContent = st.nStr; $('nDX').checked = st.nDX;
+  $('sheetN').value = st.sheetN; $('sheetSize').value = st.sheetSize;
+  dirty = true;
+}
+const bindCheck = (id, key) => { $(id).onchange = () => { st[key] = $(id).checked; if(key === 'polar') buildParams(); touch(); }; };
+bindCheck('invert', 'invert'); bindCheck('polar', 'polar'); bindCheck('seamless', 'seamless'); bindCheck('loop', 'loop'); bindCheck('nDX', 'nDX');
+['mask', 'alphaMode', 'res', 'sheetN', 'sheetSize'].forEach(id => { $(id).onchange = () => { st[id] = $(id).value; touch(); }; });
+$('seed').oninput = () => { st.seed = +$('seed').value; $('seedOut').textContent = st.seed; touch(); };
+$('rndSeed').onclick = () => { st.seed = Math.floor(Math.random() * 1000); $('seed').value = st.seed; $('seedOut').textContent = st.seed; touch(); };
+$('resetP').onclick = () => { st.p = defP(st.type); buildParams(); touch(); };
+$('addStop').onclick = () => { st.stops.push([0.5, '#ffffff']); buildStops(); updateRamp(); touch(); };
+$('time').oninput = () => { st.time = +$('time').value; $('timeOut').textContent = st.time.toFixed(2) + '秒'; touch(); };
+$('dur').oninput = () => { st.dur = +$('dur').value; $('durOut').textContent = st.dur.toFixed(1) + '秒'; $('time').max = st.dur; if(st.time > st.dur) st.time = 0; touch(); };
+$('nStr').oninput = () => { st.nStr = +$('nStr').value; $('nStrOut').textContent = st.nStr; touch(); };
+$('play').onclick = () => { ui.playing = !ui.playing; $('play').textContent = ui.playing ? '一時停止' : '再生'; };
+const seg = (id, key, conv) => { $(id).querySelectorAll('button').forEach(b => b.onclick = () => {
+  $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); ui[key] = conv(b.dataset.v); dirty = true; }); };
+seg('segView', 'view', v => v); seg('segBg', 'bg', v => +v); seg('segTile', 'tiles', v => +v);
+
+/* thumbnails rendered once with each template's defaults */
+function makeThumbs(){
+  const Z = 112, tg = target(Z, Z); let i = 0;
+  const step = () => {
+    if(i >= TEMPLATES.length){ tg.free(); return; }
+    try {
+      const s = Object.assign({}, DEFAULT, {type: i, p: defP(i), alphaMode: 3, stops: st.stops, time: 0.6});
+      gen(s, tg, 0, 0, Z, Z, 0, 0.6);
+      thumbs[i] = readTarget(tg).toDataURL('image/png');
+      if(TEMPLATES[i].cat === ui.cat) buildGrid();
+    } catch(e){ console.error(e); }
+    i++; setTimeout(step, 16);
+  };
+  step();
+}
+
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if(ui.playing){ st.time = (st.time + dt) % st.dur; $('time').value = st.time; $('timeOut').textContent = st.time.toFixed(2) + '秒'; dirty = true; }
+  if(dirty){ render(); dirty = false; }
+  requestAnimationFrame(frame);
+}
+new ResizeObserver(() => { dirty = true; }).observe(canvas);
+buildPresets(); syncAll();
+render(); dirty = false;
+status('準備完了');
+requestAnimationFrame(frame);
+setTimeout(makeThumbs, 50);
+}
+</script>
+</body>
+</html>
