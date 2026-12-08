@@ -49,6 +49,7 @@ button,select,input{font:inherit;color:inherit}
     <div class="seg" id="segBg"><button data-v="0" class="on">チェック</button><button data-v="1">黒</button><button data-v="2">白</button></div>
     <span class="lbl">タイル</span>
     <div class="seg" id="segTile"><button data-v="1" class="on">1×1</button><button data-v="3">3×3</button></div>
+    <div class="seg"><button id="undo" title="元に戻す（Ctrl+Z）">元に戻す</button><button id="redo" title="やり直す（Ctrl+Y）">やり直す</button></div>
   </div>
   <div class="view"><canvas id="view" width="768" height="768" aria-label="テクスチャのプレビュー"></canvas></div>
   <div class="info"><span id="infoName">—</span><span id="status">準備中…</span></div>
@@ -84,6 +85,15 @@ select,input[type=number]{background:var(--field);border:1px solid var(--line);b
 .stop input[type=color]{width:42px;height:32px;border:1px solid var(--line);border-radius:6px;background:none;padding:2px}
 .stop button{height:32px;border-radius:6px;border:1px solid var(--line);background:var(--field);cursor:pointer;color:var(--mute)}
 .note{color:var(--mute);font-size:12px;margin:4px 0 8px}
+.pack{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.slot{border:1px solid var(--line);border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:4px;background:var(--field)}
+.slot b{font-size:12px;text-align:center}
+.slot img,.slot .ph{width:100%;aspect-ratio:1;border-radius:4px;background:#000;display:block}
+.slot button{font-size:11px;padding:4px 2px;min-height:30px;border-radius:5px;border:1px solid var(--line);background:#120e1a;cursor:pointer;color:var(--ink)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;margin:4px 0}
+.prow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.prow button{min-height:32px;border-radius:6px;border:1px solid var(--line);background:var(--field);cursor:pointer;padding:0 10px}
+.seg button:disabled{opacity:.4;cursor:default}
 h3{font-size:12px;color:var(--acc);margin:12px 0 2px;font-weight:600}
 </style>
 <aside class="panel" id="panel">
@@ -96,8 +106,20 @@ h3{font-size:12px;color:var(--acc);margin:12px 0 2px;font-weight:600}
     <div class="row"><label for="seed">シード</label><input type="range" id="seed" min="0" max="999" step="1"><output id="seedOut"></output></div>
     <div class="btns"><button class="btn" id="rndSeed">シードをランダムに</button><button class="btn" id="resetP">初期値に戻す</button></div>
   </details>
+  <details><summary>レイヤーB（重ねる）</summary>
+    <label class="check"><input type="checkbox" id="lOn">レイヤーBを重ねる</label>
+    <div class="row"><label for="lType">テンプレート</label><select id="lType"></select><span></span></div>
+    <div class="row"><label for="lBlend">合成</label><select id="lBlend"><option value="0">掛け算（マスク）</option><option value="1">加算</option><option value="2">スクリーン</option><option value="3">引き算</option><option value="4">比較（明）</option><option value="5">比較（暗）</option><option value="6">差の絶対値</option><option value="7">オーバーレイ</option></select><span></span></div>
+    <div id="lMix"></div>
+    <label class="check"><input type="checkbox" id="lInv">レイヤーBを反転</label>
+    <div id="lParams"></div>
+    <div class="row"><label for="lSeed">シード</label><input type="range" id="lSeed" min="0" max="999" step="1"><output id="lSeedOut"></output></div>
+    <p class="note">例：クラウド × グロー（掛け算）で、ふちが自然に消えるもや。炎 × ストリークで流れのある炎。</p>
+  </details>
   <details open><summary>加工</summary>
     <div id="post"></div>
+    <h3>ゆがみ（全テンプレート共通）</h3>
+    <div id="warp"></div>
     <label class="check"><input type="checkbox" id="invert">反転</label>
     <label class="check"><input type="checkbox" id="polar">極座標変換（模様を円形に巻く）</label>
     <label class="check"><input type="checkbox" id="seamless">シームレス化（上下左右をつなげる）</label>
@@ -129,6 +151,16 @@ h3{font-size:12px;color:var(--acc);margin:12px 0 2px;font-weight:600}
     <div class="row"><label for="sheetSize">シートの大きさ</label><select id="sheetSize"><option>1024</option><option selected>2048</option><option>4096</option></select><span></span></div>
     <div class="btns"><button class="btn" id="saveSheet">スプライトシートを保存</button></div>
     <p class="note">シートはループの長さを均等にコマ割りします。Niagaraでは SubUV（Sub Image Size）にコマ数を入れて使います。</p>
+    <h3>チャンネルパッキング</h3>
+    <p class="note">今の設定を白黒にして R・G・B・A のどれかに入れ、1枚のPNGにまとめます（UEのマテリアルで、チャンネルごとに別のマスクとして使えます）。</p>
+    <div class="pack" id="pack"></div>
+    <div class="btns"><button class="btn" id="savePack">パックしたPNGを保存</button></div>
+  </details>
+  <details><summary>プリセット</summary>
+    <div class="row"><label for="pName">名前</label><input type="text" id="pName" maxlength="40" placeholder="例：紫の炎" style="background:var(--field);border:1px solid var(--line);border-radius:6px;padding:5px 8px;min-height:34px;font-size:16px"><span></span></div>
+    <div class="btns"><button class="btn pri" id="pSave">今の設定をプリセットに保存</button></div>
+    <div id="pList"></div>
+    <p class="note" id="pNote">プリセットはこのブラウザに保存されます。</p>
   </details>
   <details><summary>設定の保存・読み込み</summary>
     <div class="btns"><button class="btn" id="saveJson">設定をJSONで保存</button><label class="btn" style="text-align:center">JSONを読み込む<input type="file" id="loadJson" accept=".json,application/json" hidden></label></div>
@@ -155,6 +187,9 @@ precision highp float;
 precision highp int;
 uniform vec2 uRes; uniform vec2 uOffset; uniform float uTime; uniform float uDuration;
 uniform float uP[8]; uniform float uSeed;
+uniform float uPB[8]; uniform float uSeedB; uniform int uBlend; uniform float uMix; uniform int uInvB;
+uniform float uWarpAmt; uniform float uWarpScale; uniform float uWarpSpeed;
+float gSeed = 0.0;
 uniform int uPolar; uniform float uBright; uniform float uContrast; uniform float uGamma;
 uniform int uInvert; uniform float uToon; uniform int uMask; uniform float uMaskSoft;
 uniform int uOut; uniform int uAlphaMode; uniform sampler2D uRamp;
@@ -164,10 +199,10 @@ const float PI = 3.14159265359;
 
 vec3 hash33(vec3 p){
   p = vec3(dot(p,vec3(127.1,311.7,74.7)), dot(p,vec3(269.5,183.3,246.1)), dot(p,vec3(113.5,271.9,124.6)));
-  return fract(sin(p + uSeed*0.61803) * 43758.5453123) * 2.0 - 1.0;
+  return fract(sin(p + gSeed*0.61803) * 43758.5453123) * 2.0 - 1.0;
 }
 float hash12(vec2 p){
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031 + uSeed * 0.01371);
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031 + gSeed * 0.01371);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
@@ -593,9 +628,36 @@ float tmpl(vec2 uv, float t){
 #endif
   return v;
 }
+//TMPLB_FN
+float comp(vec2 uv, float t){
+  gSeed = uSeed;
+  float a = tmpl(uv, t);
+#if LAYER == 1
+  gSeed = uSeedB;
+  float b = clamp(tmplB(uv, t), 0.0, 1.0);
+  if(uInvB == 1) b = 1.0 - b;
+  a = clamp(a, 0.0, 1.0);
+  float r;
+  if(uBlend == 0) r = a * b;
+  else if(uBlend == 1) r = a + b;
+  else if(uBlend == 2) r = 1.0 - (1.0 - a) * (1.0 - b);
+  else if(uBlend == 3) r = a - b;
+  else if(uBlend == 4) r = max(a, b);
+  else if(uBlend == 5) r = min(a, b);
+  else if(uBlend == 6) r = abs(a - b);
+  else r = a < 0.5 ? 2.0 * a * b : 1.0 - 2.0 * (1.0 - a) * (1.0 - b);
+  a = mix(a, r, uMix);
+#endif
+  return a;
+}
 float tmplP(vec2 uv, float t){
+  if(uWarpAmt > 0.0){
+    gSeed = uSeed + 17.0;
+    vec2 ws = vec2(max(1.0, floor(uWarpScale)));
+    uv += vec2(fbm(uv, ws, t*uWarpSpeed, 3, 0.5, 0), fbm(uv + vec2(0.43, 0.17), ws, t*uWarpSpeed + 7.0, 3, 0.5, 0)) * uWarpAmt;
+  }
   if(uPolar == 1){ vec2 c = uv * 2.0 - 1.0; uv = vec2(fract(atan(c.y, c.x) / TAU + 1.0), length(c)); }
-  return tmpl(uv, t);
+  return comp(uv, t);
 }
 float evalT(vec2 uv, float t){
 #if SEAMLESS == 1
@@ -722,11 +784,25 @@ const POST = [
 const DEFAULT = {type:0, p:null, seed:0, bright:0, contrast:1, gamma:1, toon:0, invert:false, polar:false, seamless:false, mask:0, maskSoft:0.3,
   stops:PRESETS['Noctavia'].map(s => s.slice()), alphaMode:0, time:0, dur:2, loop:true, res:1024, nStr:6, nDX:true, sheetN:4, sheetSize:2048};
 const defP = i => { const p = TEMPLATES[i].params.map(q => q.def); while(p.length < 8) p.push(0); return p; };
+const GLOW_INDEX = TEMPLATES.findIndex(t => t.id === 'glow');
+const defLayer = () => { const p = defP(GLOW_INDEX); p[0] = 1; p[1] = 0.8; return {on: false, type: GLOW_INDEX, p, seed: 0, blend: 0, mix: 1, invert: false}; };
+const defWarp = () => ({amt: 0, scale: 4, speed: 0.3});
+function fixState(o){
+  const x = Object.assign({}, DEFAULT, o || {});
+  x.stops = Array.isArray(x.stops) && x.stops.length >= 2 ? x.stops : DEFAULT.stops.map(v => v.slice());
+  if(!TEMPLATES[x.type]) x.type = 0;
+  if(!Array.isArray(x.p) || x.p.length !== 8) x.p = defP(x.type);
+  x.layer = Object.assign(defLayer(), x.layer || {});
+  if(!TEMPLATES[x.layer.type]) x.layer.type = GLOW_INDEX;
+  if(!Array.isArray(x.layer.p) || x.layer.p.length !== 8) x.layer.p = defP(x.layer.type);
+  x.warp = Object.assign(defWarp(), x.warp || {});
+  x.pack = Array.isArray(x.pack) && x.pack.length === 4 ? x.pack : [null, null, null, null];
+  return x;
+}
+const snapshot = o => { const c = JSON.parse(JSON.stringify(o)); delete c.pack; return c; };
 let st;
 try { st = JSON.parse(localStorage.getItem('noctavia-tex') || 'null'); } catch(e) { st = null; }
-st = Object.assign({}, DEFAULT, st || {});
-if(!TEMPLATES[st.type]) st.type = 0;
-if(!Array.isArray(st.p) || st.p.length !== 8) st.p = defP(st.type);
+st = fixState(st);
 const ui = {view:'color', bg:0, tiles:1, playing:false, cat:TEMPLATES[st.type].cat};
 const $ = id => document.getElementById(id);
 const status = t => { $('status').textContent = t; };
@@ -748,10 +824,17 @@ function progSrc(fsSrc){
 }
 const GEN_SRC = $('fs-gen').textContent.trim();
 const genCache = new Map();
-function genProg(type, seam, loop){
-  const key = type + ':' + seam + ':' + loop;
+// layer B reuses the template code under other names (tmplB / uPB / TYPE_B)
+const TMPL_START = GEN_SRC.indexOf('float tmpl(vec2 uv, float t){');
+const TMPL_END = GEN_SRC.indexOf('  return v;\n}\n', TMPL_START) + '  return v;\n}\n'.length;
+const TMPL_B = GEN_SRC.slice(TMPL_START, TMPL_END).replace('float tmpl(', 'float tmplB(').replace(/uP\[/g, 'uPB[')
+  .replace(/#if TYPE ==/g, '#if TYPE_B ==').replace(/#elif TYPE ==/g, '#elif TYPE_B ==');
+function genProg(type, seam, loop, typeB){
+  const key = type + ':' + seam + ':' + loop + ':' + typeB;
   if(!genCache.has(key)){
-    const src = GEN_SRC.replace('#version 300 es', '#version 300 es\n#define TYPE ' + type + '\n#define SEAMLESS ' + seam + '\n#define LOOP ' + loop);
+    let src = GEN_SRC.replace('#version 300 es', '#version 300 es\n#define TYPE ' + type + '\n#define SEAMLESS ' + seam + '\n#define LOOP ' + loop
+      + '\n#define LAYER ' + (typeB >= 0 ? 1 : 0) + '\n#define TYPE_B ' + Math.max(typeB, 0));
+    if(typeB >= 0) src = src.replace('//TMPLB_FN', TMPL_B);
     genCache.set(key, progSrc(src));
   }
   return genCache.get(key);
@@ -793,17 +876,26 @@ function updateRamp(){
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   $('gbar').style.background = 'linear-gradient(90deg,' + stops.map(s => s[1] + ' ' + (s[0]*100).toFixed(1) + '%').join(',') + ')';
 }
-const tileable = s => TEMPLATES[s.type].tile === true && !s.polar;
+const layerOn = s => !!(s.layer && s.layer.on && TEMPLATES[s.layer.type]);
+const tileable = s => TEMPLATES[s.type].tile === true && (!layerOn(s) || TEMPLATES[s.layer.type].tile === true) && !s.polar;
+const rotates = s => !!(TEMPLATES[s.type].rot || (layerOn(s) && TEMPLATES[s.layer.type].rot));
 // draw the generator into a target region
 function gen(s, tg, x, y, w, h, out, time){
-  const T = TEMPLATES[s.type];
-  const PG = genProg(s.type, s.seamless && T.tile !== true ? 1 : 0, s.loop && !T.rot ? 1 : 0);
+  const LB = layerOn(s);
+  const allTile = TEMPLATES[s.type].tile === true && (!LB || TEMPLATES[s.layer.type].tile === true);
+  const PG = genProg(s.type, s.seamless && !allTile ? 1 : 0, s.loop && !rotates(s) ? 1 : 0, LB ? s.layer.type : -1);
   gl.useProgram(PG); gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb); gl.viewport(x, y, w, h);
   const L = PG.loc;
   gl.uniform2f(L('uRes'), w, h); gl.uniform2f(L('uOffset'), x, y);
   gl.uniform1f(L('uTime'), time); gl.uniform1f(L('uDuration'), s.dur);
   gl.uniform1fv(L('uP'), new Float32Array(s.p)); gl.uniform1f(L('uSeed'), s.seed);
   gl.uniform1i(L('uPolar'), s.polar ? 1 : 0);
+  const wp = s.warp || {amt: 0, scale: 4, speed: 0.3};
+  gl.uniform1f(L('uWarpAmt'), wp.amt); gl.uniform1f(L('uWarpScale'), wp.scale); gl.uniform1f(L('uWarpSpeed'), wp.speed);
+  if(LB){
+    gl.uniform1fv(L('uPB'), new Float32Array(s.layer.p)); gl.uniform1f(L('uSeedB'), s.layer.seed);
+    gl.uniform1i(L('uBlend'), +s.layer.blend); gl.uniform1f(L('uMix'), s.layer.mix); gl.uniform1i(L('uInvB'), s.layer.invert ? 1 : 0);
+  }
   gl.uniform1f(L('uBright'), s.bright); gl.uniform1f(L('uContrast'), s.contrast); gl.uniform1f(L('uGamma'), s.gamma);
   gl.uniform1i(L('uInvert'), s.invert ? 1 : 0); gl.uniform1f(L('uToon'), s.toon); gl.uniform1i(L('uMask'), +s.mask);
   gl.uniform1f(L('uMaskSoft'), s.maskSoft); gl.uniform1i(L('uOut'), out); gl.uniform1i(L('uAlphaMode'), +s.alphaMode);
@@ -846,15 +938,47 @@ function readTarget(tg){
   return c;
 }
 
+/* ---------- PNG (own encoder: canvas would premultiply and damage RGB under low alpha) ---------- */
+function readPixels(tg){
+  gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb);
+  const px = new Uint8Array(tg.w * tg.h * 4);
+  gl.readPixels(0, 0, tg.w, tg.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const out = new Uint8Array(px.length); const row = tg.w * 4;
+  for(let y = 0; y < tg.h; y++) out.set(px.subarray((tg.h - 1 - y) * row, (tg.h - y) * row), y * row);
+  return out;
+}
+const CRC = (() => { const t = new Uint32Array(256); for(let n = 0; n < 256; n++){ let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (bytes) => { let c = 0xffffffff; for(let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+async function encodePNG(w, h, rgba){
+  if(typeof CompressionStream === 'undefined'){
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer.slice(0)), w, h), 0, 0);
+    return await new Promise(r => c.toBlob(r, 'image/png'));
+  }
+  const stride = w * 4 + 1; const raw = new Uint8Array(stride * h);
+  for(let y = 0; y < h; y++){ raw[y * stride] = 0; raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * stride + 1); }
+  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  const chunk = (type, data) => {
+    const b = new Uint8Array(12 + data.length); const dv = new DataView(b.buffer);
+    dv.setUint32(0, data.length); for(let i = 0; i < 4; i++) b[4 + i] = type.charCodeAt(i);
+    b.set(data, 8); dv.setUint32(8 + data.length, crc32(b.subarray(4, 8 + data.length))); return b;
+  };
+  const ihdr = new Uint8Array(13); const iv = new DataView(ihdr.buffer);
+  iv.setUint32(0, w); iv.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return new Blob([new Uint8Array([137,80,78,71,13,10,26,10]), chunk('IHDR', ihdr), chunk('IDAT', z), chunk('IEND', new Uint8Array(0))], {type: 'image/png'});
+}
+const targetPNG = async tg => encodePNG(tg.w, tg.h, readPixels(tg));
+
 /* ---------- saving ---------- */
 let downloads = null;
 if(window.claude && typeof window.claude.use === 'function'){
   window.claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
 }
 async function deliver(c, filename){
+  const asBlob = async () => c instanceof Blob ? c : typeof c === 'string' ? new Blob([c], {type: 'application/json'}) : await new Promise(r => c.toBlob(r, 'image/png'));
   if(downloads){
     try {
-      const blob = await new Promise(r => c.toBlob(r, filename.endsWith('.json') ? undefined : 'image/png'));
+      const blob = await asBlob();
       await downloads.save({filename, data: blob});
       status('保存しました: ' + filename); return;
     } catch(e){
@@ -865,7 +989,7 @@ async function deliver(c, filename){
   // Outside Claude (e.g. GitHub Pages) a normal browser download works.
   if(!(window.claude && typeof window.claude.use === 'function')){
     try {
-      const blob = filename.endsWith('.json') ? new Blob([c], {type: 'application/json'}) : await new Promise(r => c.toBlob(r, 'image/png'));
+      const blob = await asBlob();
       const url = URL.createObjectURL(blob);
       const a = Object.assign(document.createElement('a'), {href: url, download: filename});
       document.body.appendChild(a); a.click(); a.remove();
@@ -874,7 +998,7 @@ async function deliver(c, filename){
     } catch(e){ console.error(e); }
   }
   if(typeof c === 'string'){ status('この表示では保存できませんでした'); return; }
-  $('mImg').src = c.toDataURL('image/png'); $('mTitle').textContent = filename; $('modal').classList.add('on');
+  $('mImg').src = c instanceof Blob ? URL.createObjectURL(c) : c.toDataURL('image/png'); $('mTitle').textContent = filename; $('modal').classList.add('on');
   status('画像を表示しました');
 }
 $('mClose').onclick = () => $('modal').classList.remove('on');
@@ -882,13 +1006,13 @@ const baseName = () => 'Noctavia_' + TEMPLATES[st.type].id + '_s' + st.seed;
 $('savePng').onclick = async () => {
   const R = +st.res; status('書き出し中…');
   const tg = target(R, R); gen(st, tg, 0, 0, R, R, 0, st.time);
-  const c = readTarget(tg); tg.free(); await deliver(c, baseName() + '_' + R + '.png');
+  const c = await targetPNG(tg); tg.free(); await deliver(c, baseName() + '_' + R + '.png');
 };
 $('saveNormal').onclick = async () => {
   const R = +st.res; status('ノーマルマップを書き出し中…');
   const h = target(R, R), n = target(R, R);
   gen(st, h, 0, 0, R, R, 1, st.time); normalPass(h, n, st);
-  const c = readTarget(n); h.free(); n.free(); await deliver(c, baseName() + '_normal_' + R + '.png');
+  const c = await targetPNG(n); h.free(); n.free(); await deliver(c, baseName() + '_normal_' + R + '.png');
 };
 $('saveSheet').onclick = async () => {
   const N = +st.sheetN, Z = +st.sheetSize, F = Z / N; status('スプライトシートを書き出し中…');
@@ -897,25 +1021,120 @@ $('saveSheet').onclick = async () => {
     const col = i % N, row = Math.floor(i / N);
     gen(st, tg, col * F, Z - (row + 1) * F, F, F, 0, (i / (N * N)) * st.dur);
   }
-  const c = readTarget(tg); tg.free(); await deliver(c, baseName() + '_sheet' + N + 'x' + N + '_' + Z + '.png');
+  const c = await targetPNG(tg); tg.free(); await deliver(c, baseName() + '_sheet' + N + 'x' + N + '_' + Z + '.png');
 };
 $('saveJson').onclick = async () => {
-  const text = JSON.stringify(st, null, 2);
+  const text = JSON.stringify(snapshot(st), null, 2);
   if(downloads){ try { await downloads.save({filename: baseName() + '.json', data: text}); status('設定を保存しました'); return; } catch(e){ if(e && e.code === 'declined'){ status('保存をキャンセルしました'); return; } } }
   if(!(window.claude && typeof window.claude.use === 'function')){ await deliver(text, baseName() + '.json'); return; }
   try { await navigator.clipboard.writeText(text); status('設定をクリップボードにコピーしました'); } catch(e){ status('この表示では保存できませんでした'); }
 };
 $('loadJson').onchange = async e => {
   const f = e.target.files[0]; if(!f) return;
-  try { const j = JSON.parse(await f.text()); st = Object.assign({}, DEFAULT, j); if(!TEMPLATES[st.type]) st.type = 0;
-    if(!Array.isArray(st.p) || st.p.length !== 8) st.p = defP(st.type); ui.cat = TEMPLATES[st.type].cat; syncAll(); status('設定を読み込みました'); }
+  try { const j = JSON.parse(await f.text()); const keep = st.pack; st = fixState(j); st.pack = keep; ui.cat = TEMPLATES[st.type].cat; syncAll(); touch(); status('設定を読み込みました'); }
   catch(err){ status('JSONを読み込めませんでした'); }
   e.target.value = '';
 };
 
+/* ---------- channel packing ---------- */
+const CH = ['R', 'G', 'B', 'A'];
+const packThumbs = [null, null, null, null];
+function renderPackThumb(i){
+  const snap = st.pack[i]; if(!snap){ packThumbs[i] = null; return; }
+  try {
+    const Z = 96, tg = target(Z, Z); gen(fixState(snap), tg, 0, 0, Z, Z, 1, snap.time || 0);
+    packThumbs[i] = readTarget(tg).toDataURL('image/png'); tg.free();
+  } catch(e){ console.error(e); packThumbs[i] = null; }
+}
+function buildPack(){
+  const box = $('pack'); box.innerHTML = '';
+  CH.forEach((ch, i) => {
+    const d = document.createElement('div'); d.className = 'slot';
+    const b = document.createElement('b'); b.textContent = ch + (st.pack[i] ? '：' + TEMPLATES[st.pack[i].type].name : '：空き');
+    b.style.fontSize = '11px';
+    const im = packThumbs[i] ? Object.assign(document.createElement('img'), {src: packThumbs[i], alt: ch + 'チャンネル'}) : Object.assign(document.createElement('div'), {className: 'ph'});
+    const put = document.createElement('button'); put.textContent = '今の設定を入れる';
+    put.onclick = () => { st.pack[i] = snapshot(st); renderPackThumb(i); buildPack(); touch(); status(ch + 'チャンネルに入れました'); };
+    const clr = document.createElement('button'); clr.textContent = '空にする'; clr.disabled = !st.pack[i];
+    clr.onclick = () => { st.pack[i] = null; packThumbs[i] = null; buildPack(); touch(); };
+    d.append(b, im, put, clr); box.appendChild(d);
+  });
+}
+$('savePack').onclick = async () => {
+  if(!st.pack.some(Boolean)){ status('先にどれかのチャンネルに設定を入れてください'); return; }
+  const R = +st.res; status('パックしたPNGを書き出し中…');
+  const out = new Uint8Array(R * R * 4);
+  for(let k = 3; k < out.length; k += 4) out[k] = 255; // empty alpha stays opaque
+  const tg = target(R, R);
+  for(let i = 0; i < 4; i++){
+    const snap = st.pack[i]; if(!snap) continue;
+    gen(fixState(snap), tg, 0, 0, R, R, 1, snap.time || 0);
+    const px = readPixels(tg);
+    for(let k = 0; k < R * R; k++) out[k * 4 + i] = px[k * 4];
+  }
+  tg.free();
+  await deliver(await encodePNG(R, R, out), 'Noctavia_pack_' + st.pack.map((s, i) => s ? CH[i] + TEMPLATES[s.type].id : '').filter(Boolean).join('_') + '_' + R + '.png');
+};
+
+/* ---------- undo / redo ---------- */
+const hist = {past: [], future: [], last: null, timer: 0};
+function recordHistory(){
+  clearTimeout(hist.timer);
+  hist.timer = setTimeout(() => {
+    const cur = JSON.stringify(snapshot(st));
+    if(cur === hist.last) return;
+    if(hist.last !== null){ hist.past.push(hist.last); if(hist.past.length > 80) hist.past.shift(); hist.future = []; }
+    hist.last = cur; updateUndo();
+  }, 300);
+}
+function restore(json){
+  const keep = st.pack; st = fixState(JSON.parse(json)); st.pack = keep; hist.last = json;
+  ui.cat = TEMPLATES[st.type].cat; syncAll(); persist(); updateUndo();
+}
+function undo(){ clearTimeout(hist.timer); if(!hist.past.length) return; hist.future.push(hist.last); restore(hist.past.pop()); status('元に戻しました'); }
+function redo(){ clearTimeout(hist.timer); if(!hist.future.length) return; hist.past.push(hist.last); restore(hist.future.pop()); status('やり直しました'); }
+function updateUndo(){ $('undo').disabled = !hist.past.length; $('redo').disabled = !hist.future.length; }
+$('undo').onclick = undo; $('redo').onclick = redo;
+document.addEventListener('keydown', e => {
+  if(!(e.ctrlKey || e.metaKey) || (e.target && e.target.type === 'text')) return;
+  const k = e.key.toLowerCase();
+  if(k === 'z' && !e.shiftKey){ e.preventDefault(); undo(); }
+  else if(k === 'y' || (k === 'z' && e.shiftKey)){ e.preventDefault(); redo(); }
+});
+
+/* ---------- presets ---------- */
+const PKEY = 'noctavia-tex-presets';
+function loadPresets(){ try { const v = JSON.parse(localStorage.getItem(PKEY) || '[]'); return Array.isArray(v) ? v : []; } catch(e){ return null; } }
+function savePresets(list){ try { localStorage.setItem(PKEY, JSON.stringify(list)); return true; } catch(e){ return false; } }
+function buildUserPresets(){
+  const box = $('pList'); box.innerHTML = '';
+  const list = loadPresets();
+  if(list === null){ $('pNote').textContent = 'この表示ではブラウザに保存できません。設定をJSONで保存してください。'; return; }
+  if(!list.length){ const p = document.createElement('p'); p.className = 'note'; p.textContent = 'まだプリセットはありません。'; box.appendChild(p); return; }
+  list.forEach((item, i) => {
+    const row = document.createElement('div'); row.className = 'prow';
+    const name = document.createElement('span'); name.textContent = item.name;
+    const ld = document.createElement('button'); ld.textContent = '読み込む';
+    ld.onclick = () => { const keep = st.pack; st = fixState(item.state); st.pack = keep; ui.cat = TEMPLATES[st.type].cat; syncAll(); touch(); status('「' + item.name + '」を読み込みました'); };
+    const del = document.createElement('button'); del.textContent = '削除'; del.setAttribute('aria-label', item.name + 'を削除');
+    del.onclick = () => { const l = loadPresets() || []; l.splice(i, 1); savePresets(l); buildUserPresets(); };
+    row.append(name, ld, del); box.appendChild(row);
+  });
+}
+$('pSave').onclick = () => {
+  const name = $('pName').value.trim() || (TEMPLATES[st.type].name + ' ' + new Date().toLocaleTimeString('ja-JP', {hour: '2-digit', minute: '2-digit'}));
+  const list = loadPresets(); if(list === null){ status('この表示ではプリセットを保存できません'); return; }
+  const idx = list.findIndex(p => p.name === name);
+  const item = {name, state: snapshot(st)};
+  if(idx >= 0) list[idx] = item; else list.unshift(item);
+  if(savePresets(list)){ $('pName').value = ''; buildUserPresets(); status('プリセット「' + name + '」を保存しました'); }
+  else status('プリセットを保存できませんでした');
+};
+
 /* ---------- UI ---------- */
 let dirty = true;
-const touch = () => { dirty = true; try { localStorage.setItem('noctavia-tex', JSON.stringify(st)); } catch(e){} };
+const persist = () => { try { localStorage.setItem('noctavia-tex', JSON.stringify(st)); } catch(e){} };
+const touch = () => { dirty = true; persist(); recordHistory(); };
 const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : (+v).toFixed(step < 0.01 ? 3 : 2);
 function rangeRow(id, label, min, max, step, value, onInput, opts){
   const row = document.createElement('div'); row.className = 'row';
@@ -963,6 +1182,27 @@ function buildPost(){
   const box = $('post'); box.innerHTML = '';
   POST.forEach(([k, label, min, max, step]) => box.appendChild(rangeRow('post_' + k, label, min, max, step, st[k], v => { st[k] = v; touch(); })));
 }
+function buildLayer(){
+  const L = st.layer;
+  const sel = $('lType'); sel.innerHTML = '';
+  CATS.forEach(([k, n]) => {
+    const g = document.createElement('optgroup'); g.label = n;
+    TEMPLATES.forEach((T, i) => { if(T.cat === k){ const o = document.createElement('option'); o.value = i; o.textContent = T.name; g.appendChild(o); } });
+    sel.appendChild(g);
+  });
+  sel.value = L.type; $('lOn').checked = L.on; $('lBlend').value = L.blend; $('lInv').checked = L.invert;
+  $('lSeed').value = L.seed; $('lSeedOut').textContent = L.seed;
+  const mix = $('lMix'); mix.innerHTML = '';
+  mix.appendChild(rangeRow('lMixR', '強さ', 0, 1, 0.01, L.mix, v => { L.mix = v; touch(); }));
+  const box = $('lParams'); box.innerHTML = '';
+  TEMPLATES[L.type].params.forEach((q, k) => box.appendChild(rangeRow('lp' + k, q.label, q.min, q.max, q.step, L.p[k], v => { L.p[k] = v; touch(); }, q.opts)));
+}
+function buildWarp(){
+  const box = $('warp'); box.innerHTML = '';
+  box.appendChild(rangeRow('wAmt', 'ゆがみの強さ（0でオフ）', 0, 0.5, 0.005, st.warp.amt, v => { st.warp.amt = v; touch(); }));
+  box.appendChild(rangeRow('wScale', 'ゆがみの細かさ', 1, 16, 1, st.warp.scale, v => { st.warp.scale = v; touch(); }));
+  box.appendChild(rangeRow('wSpeed', 'ゆがみの速さ', 0, 2, 0.01, st.warp.speed, v => { st.warp.speed = v; touch(); }));
+}
 function buildStops(){
   const box = $('stops'); box.innerHTML = '';
   st.stops.forEach((s, i) => {
@@ -987,7 +1227,7 @@ function buildPresets(){
   });
 }
 function syncAll(){
-  buildTabs(); buildGrid(); buildParams(); buildPost(); buildStops(); updateRamp();
+  buildTabs(); buildGrid(); buildParams(); buildPost(); buildStops(); updateRamp(); buildLayer(); buildWarp(); buildPack();
   $('invert').checked = st.invert; $('polar').checked = st.polar; $('seamless').checked = st.seamless; $('mask').value = st.mask;
   $('alphaMode').value = st.alphaMode; $('time').max = st.dur; $('time').value = st.time; $('timeOut').textContent = (+st.time).toFixed(2) + '秒';
   $('dur').value = st.dur; $('durOut').textContent = (+st.dur).toFixed(1) + '秒'; $('loop').checked = st.loop;
@@ -998,6 +1238,11 @@ function syncAll(){
 const bindCheck = (id, key) => { $(id).onchange = () => { st[key] = $(id).checked; if(key === 'polar') buildParams(); touch(); }; };
 bindCheck('invert', 'invert'); bindCheck('polar', 'polar'); bindCheck('seamless', 'seamless'); bindCheck('loop', 'loop'); bindCheck('nDX', 'nDX');
 ['mask', 'alphaMode', 'res', 'sheetN', 'sheetSize'].forEach(id => { $(id).onchange = () => { st[id] = $(id).value; touch(); }; });
+$('lOn').onchange = () => { st.layer.on = $('lOn').checked; touch(); };
+$('lType').onchange = () => { st.layer.type = +$('lType').value; st.layer.p = defP(st.layer.type); buildLayer(); touch(); };
+$('lBlend').onchange = () => { st.layer.blend = +$('lBlend').value; touch(); };
+$('lInv').onchange = () => { st.layer.invert = $('lInv').checked; touch(); };
+$('lSeed').oninput = () => { st.layer.seed = +$('lSeed').value; $('lSeedOut').textContent = st.layer.seed; touch(); };
 $('seed').oninput = () => { st.seed = +$('seed').value; $('seedOut').textContent = st.seed; touch(); };
 $('rndSeed').onclick = () => { st.seed = Math.floor(Math.random() * 1000); $('seed').value = st.seed; $('seedOut').textContent = st.seed; touch(); };
 $('resetP').onclick = () => { st.p = defP(st.type); buildParams(); touch(); };
@@ -1016,7 +1261,7 @@ function makeThumbs(){
   const step = () => {
     if(i >= TEMPLATES.length){ tg.free(); return; }
     try {
-      const s = Object.assign({}, DEFAULT, {type: i, p: defP(i), alphaMode: 3, stops: st.stops, time: 0.6});
+      const s = fixState({type: i, p: defP(i), alphaMode: 3, stops: st.stops, time: 0.6});
       gen(s, tg, 0, 0, Z, Z, 0, 0.6);
       thumbs[i] = readTarget(tg).toDataURL('image/png');
       if(TEMPLATES[i].cat === ui.cat) buildGrid();
@@ -1034,7 +1279,9 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 new ResizeObserver(() => { dirty = true; }).observe(canvas);
-buildPresets(); syncAll();
+buildPresets(); syncAll(); buildUserPresets();
+hist.last = JSON.stringify(snapshot(st)); updateUndo();
+st.pack.forEach((_, i) => renderPackThumb(i)); buildPack();
 render(); dirty = false;
 status('準備完了');
 requestAnimationFrame(frame);
