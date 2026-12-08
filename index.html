@@ -41,7 +41,7 @@ button,select,input{font:inherit;color:inherit}
 </style>
 <div class="app">
 <section class="stage">
-  <div class="brand"><div class="mark"></div><div><h1>Noctavia Texture Maker</h1><p>エフェクト用テクスチャをブラウザで作る試作版</p></div></div>
+  <div class="brand"><div class="mark"></div><div><h1>Noctavia Texture Maker</h1><p>エフェクト用テクスチャをブラウザで作る（35種類）</p></div></div>
   <div class="bar">
     <span class="lbl">表示</span>
     <div class="seg" id="segView"><button data-v="color" class="on">カラー</button><button data-v="alpha">アルファ</button><button data-v="normal">ノーマル</button></div>
@@ -59,7 +59,7 @@ button,select,input{font:inherit;color:inherit}
 details{border-bottom:1px solid var(--line);padding:6px 0}
 summary{cursor:pointer;font-weight:600;padding:8px 2px;list-style:none;display:flex;justify-content:space-between}
 summary::after{content:"＋";color:var(--mute)}details[open]>summary::after{content:"－"}
-.tabs{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0 8px}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:4px 0 8px}
 .tabs button{flex:1;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 4px;min-height:34px;cursor:pointer;color:var(--mute);font-size:12px}
 .tabs button.on{border-color:var(--acc);color:var(--ink)}
 .tgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
@@ -197,7 +197,7 @@ vec3 voronoi(vec2 uv, float sc, float t, float jit){
   float n = max(1.0, floor(sc + 0.5));
   vec2 p = uv * n; vec2 i = floor(p); vec2 f = fract(p);
   float d1 = 8.0, d2 = 8.0, id = 0.0;
-  for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+  for(int y = -2; y <= 2; y++) for(int x = -2; x <= 2; x++){
     vec2 g = vec2(x, y); vec2 c = mod(i + g, n);
     vec2 h = hash33(vec3(c, 7.0)).xy * 0.5 + 0.5;
     vec2 o = mix(vec2(0.5), 0.5 + 0.5*sin(t + TAU*h), jit);
@@ -449,6 +449,147 @@ float tmpl(vec2 uv, float t){
     float r1 = uP[1], r0 = uP[1] - uP[2];
     v = runeBand(r, fract(a01 - rotA / TAU), floor(uP[0]), r0, r1, uP[3]);
   }
+#elif TYPE == 23
+  {
+    float x = (uv.x - 0.5) * 2.0; float y = uv.y;
+    float sc = floor(uP[0]);
+    float n = fbm(vec2(uv.x, uv.y - t*uP[4]), vec2(sc, sc*2.0), t*0.3, int(uP[5]), 0.5, 0);
+    float n2 = fbm(vec2(uv.x + 0.37, uv.y - t*uP[4]*1.3), vec2(sc*2.0, sc*3.0), t*0.5, 3, 0.5, 0);
+    float w = uP[1] * pow(max(1.0 - y, 0.0), uP[2]);
+    float xx = x + n * uP[3] * y * 1.0;
+    float body = 1.0 - smoothstep(w*0.55, w + 0.001, abs(xx) + n2*0.12*y);
+    float core = 1.0 - smoothstep(0.0, w*0.6 + 0.001, abs(xx));
+    v = body * (0.55 + 0.45*core) * smoothstep(0.0, 0.06, y) * (1.0 - smoothstep(0.85, 1.0, y));
+    v = clamp(v * mix(1.0, 0.6 + 0.8*(n2*0.85 + 0.5), 0.5), 0.0, 1.0);
+  }
+#elif TYPE == 24
+  {
+    float sc = floor(uP[3]);
+    float n = fbm(uv, vec2(sc), t*uP[5], 4, 0.5, 0);
+    float d = r + n * uP[2];
+    float shape = 1.0 - smoothstep(uP[0] - uP[1], uP[0], d);
+    float det = fbm(uv, vec2(sc*2.0), t*uP[5] + 3.0, 4, 0.55, 0) * 0.85 + 0.5;
+    v = clamp(shape * mix(1.0, det*1.3, uP[4]), 0.0, 1.0);
+  }
+#elif TYPE == 25
+  {
+    float f = floor(uP[4]);
+    float n = fbm(vec2(a01, r*0.5 - t*uP[5]*0.3), vec2(f, 3.0), t*0.4, 4, 0.5, 0);
+    float d = r + n * uP[2] * 0.35;
+    float ball = 1.0 - smoothstep(uP[0]*0.55, uP[0], d);
+    float core = exp(-r / max(uP[1]*0.25, 0.01));
+    v = clamp(ball * mix(1.0, (n*0.85 + 0.5)*1.5, uP[3]) + core*0.8, 0.0, 1.0);
+  }
+#elif TYPE == 26
+  {
+    vec2 w = vec2(fbm(uv, vec2(3.0), t*uP[4], 3, 0.5, 0), fbm(uv + 0.31, vec2(3.0), t*uP[4] + 5.0, 3, 0.5, 0));
+    vec3 vo = voronoi(uv + w*uP[2]*0.15, uP[0], t*uP[4]*2.0, 0.75);
+    v = pow(1.0 - smoothstep(0.0, uP[1], vo.y - vo.x), uP[3]);
+  }
+#elif TYPE == 27
+  {
+    float rr = r + gnoise(vec3(uv*4.0, t), vec2(4.0)) * uP[4];
+    float ring = pow(0.5 + 0.5*cos((rr * uP[0] - t * uP[1]) * TAU), uP[2]);
+    v = clamp(ring * pow(clamp(1.0 - rr, 0.0, 1.0), uP[3]) * smoothstep(0.0, 0.05, rr) * 1.5, 0.0, 1.0);
+  }
+#elif TYPE == 28
+  {
+    float N = floor(uP[0]); float x = a01 * N; float cell = floor(x); float fr = fract(x);
+    float h1 = hash12(vec2(cell, 2.1)), h2 = hash12(vec2(cell, 6.3)), h3 = hash12(vec2(cell, 8.8));
+    float cen = 0.5 + (h1 - 0.5) * 0.6;
+    float L = mix(uP[1], uP[2], h2);
+    float arc = (fr - cen) * TAU * r / N;
+    float th = uP[3] * mix(0.3, 1.0, smoothstep(uP[5], L, r));
+    float line = (1.0 - smoothstep(th*0.5, th*0.5 + aaw()*2.0, abs(arc))) * step(uP[5], r) * (1.0 - smoothstep(L*0.8, L*0.95, r));
+    float ang = (cell + cen) / N * TAU;
+    float dr = uP[4] * (0.6 + 0.4*h3);
+    vec2 dp = (L + uP[4]*1.5) * vec2(cos(ang), sin(ang));
+    float drop = 1.0 - smoothstep(dr, dr + aaw()*2.0, length(c - dp));
+    v = max(line * (0.6 + 0.4*h3), drop);
+  }
+#elif TYPE == 29
+  {
+    float N = floor(uP[0]); vec2 p = uv * N; vec2 i0 = floor(p); vec2 f = fract(p);
+    for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+      vec2 g = vec2(x, y); vec2 cid = mod(i0 + g, N);
+      if(hash12(cid + 3.3) > uP[5]) continue;
+      vec3 h = hash33(vec3(cid, 11.0)) * 0.5 + 0.5;
+      vec2 pos = g + 0.15 + h.xy * 0.7;
+      float sz = uP[1] * mix(1.0, 0.25 + 0.75*h.z, uP[2]);
+      vec2 d = (f - pos) / max(sz, 0.001);
+      float tw = 0.55 + 0.45 * sin(t * uP[4] * TAU * 0.5 + h.x * TAU);
+      float glow = exp(-dot(d, d) * 10.0);
+      float crs = exp(-abs(d.y) * 30.0) * exp(-abs(d.x) * 2.2) + exp(-abs(d.x) * 30.0) * exp(-abs(d.y) * 2.2);
+      v += (glow * 0.8 + crs * uP[3]) * tw;
+    }
+    v = clamp(v, 0.0, 1.0);
+  }
+#elif TYPE == 30
+  {
+    float N = floor(uP[0]); vec2 p = uv * N; vec2 i0 = floor(p); vec2 f = fract(p);
+    for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+      vec2 g = vec2(x, y); vec2 cid = mod(i0 + g, N);
+      vec3 h = hash33(vec3(cid, 21.0)) * 0.5 + 0.5;
+      vec2 pos = g + h.xy + 0.15*vec2(sin(t*uP[5]*TAU + h.z*TAU), cos(t*uP[5]*TAU + h.x*TAU));
+      float rad = 0.5 * uP[1] * mix(1.0, 0.35 + 0.65*h.z, uP[2]);
+      float dd = length(f - pos);
+      float disc = 1.0 - smoothstep(rad*(1.0 - uP[3]) - 0.002, rad, dd);
+      float rim = smoothstep(rad*0.75, rad, dd) * disc;
+      v += disc * (0.35 + 0.3*h.x) + rim * uP[4] * 0.6;
+    }
+    v = clamp(v, 0.0, 1.0);
+  }
+#elif TYPE == 31
+  {
+    float N = floor(uP[0]); vec2 p = uv * N; vec2 i0 = floor(p); vec2 f = fract(p);
+    vec3 h = hash33(vec3(mod(i0, N), 31.0)) * 0.5 + 0.5;
+    vec2 pos = 0.2 + h.xy * 0.6;
+    float b = pow(h.z, uP[2]);
+    float tw = mix(1.0, 0.5 + 0.5*sin(t*uP[4]*TAU*0.5 + h.x*40.0), 0.6);
+    float st = exp(-dot(f - pos, f - pos) / (uP[1]*uP[1]*0.05 + 1e-5));
+    float neb = fbm(uv, vec2(3.0), t*0.05, 5, 0.55, 0) * 0.85 + 0.5;
+    v = clamp(st * b * tw * 2.0 + neb * neb * uP[3] * 0.8, 0.0, 1.0);
+  }
+#elif TYPE == 32
+  {
+    vec2 p = rot2(c, uP[3]*TAU);
+    float R = uP[0];
+    float dA = length(p) - R;
+    float dB = length(p - vec2(0.0, -uP[1])) - R * 0.98;
+    float shape = fillSD(max(dA, -dB), uP[2], 0.0);
+    float along = 1.0 - smoothstep(0.0, PI*0.95, abs(atan(p.x, p.y)));
+    float n = fbm(vec2(fract(atan(p.y, p.x)/TAU + 1.0), length(p)*2.0), vec2(2.0, 10.0), t*0.5, 3, 0.5, 0) * 0.85 + 0.5;
+    v = shape * mix(1.0, smoothstep(0.2, 0.8, n), uP[4]) * mix(1.0, 0.4 + 0.6*along, 0.7);
+    v = clamp(v + shape * uP[5] * 0.5 * pow(1.0 - clamp(-dA / max(uP[1], 0.001), 0.0, 1.0), 2.0), 0.0, 1.0);
+  }
+#elif TYPE == 33
+  {
+    vec2 p = rot2(c, uP[5]*TAU);
+    float ang = fract(atan(p.y, p.x)/TAU + 1.0);
+    float s = ang / max(uP[2], 0.01);
+    float rr = length(p);
+    float across = (rr - (uP[0] - uP[1]*0.5)) / uP[1];
+    float band = smoothstep(-0.02, 0.05, across) * (1.0 - smoothstep(0.9, 1.0, across)) * (1.0 - smoothstep(0.97, 1.0, s));
+    float head = pow(clamp(s, 0.0, 1.0), uP[3]);
+    float prof = pow(clamp(across, 0.0, 1.0), 1.5);
+    float n = fbm(vec2(ang - t*0.2, rr), vec2(2.0, 24.0), 0.0, 3, 0.5, 0) * 0.85 + 0.5;
+    v = clamp(band * head * (0.25 + prof) * mix(1.0, smoothstep(0.2, 0.8, n), uP[4]) * 1.6, 0.0, 1.0);
+  }
+#elif TYPE == 34
+  {
+    float N = floor(uP[0]); float sec = TAU / N;
+    float a = atan(c.x, c.y);
+    float k = floor(a / sec + 0.5);
+    float al = a - k * sec;
+    float L = uP[1] * (1.0 - uP[3] * 0.6 * hash12(vec2(mod(k, N), 4.2)));
+    vec2 q = r * vec2(abs(sin(al)), cos(al));
+    vec2 A = vec2(0.0, L); vec2 B = uP[2] * uP[1] * vec2(sin(sec*0.5), cos(sec*0.5));
+    vec2 e = B - A; vec2 w = q - A;
+    float hh = clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+    float d = length(w - e*hh); d = (e.x*w.y - e.y*w.x) < 0.0 ? -d : d;
+    v = fillSD(d, 0.005, uP[4]);
+    if(uP[5] > 0.0) v *= smoothstep(uP[5]*uP[1], uP[5]*uP[1] + 0.02, r);
+  }
 #endif
   return v;
 }
@@ -522,7 +663,7 @@ void main(){
 
 <script>
 {
-const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣']];
+const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣'],['fire','炎・煙'],['water','水'],['sparkle','キラキラ'],['slash','斬撃']];
 const S = (label, min, max, def, step, extra) => Object.assign({label, min, max, def, step: step ?? 0.01}, extra || {});
 const I = (label, min, max, def, step) => S(label, min, max, def, step || 1, {int: true});
 const O = (label, opts, def) => ({label, opts, def, min: 0, max: opts.length - 1, step: 1, int: true});
@@ -551,6 +692,18 @@ const TEMPLATES = [
   {id:'magic', name:'魔法陣', cat:'magic', rot:true, params:[I('星の頂点数',3,12,6), I('星のとび',1,5,2), I('文字の数',8,64,28), S('線の太さ',0.002,0.03,0.008,0.001), S('内側の装飾',0,1,0.7), I('1ループの回転数',-3,3,1)]},
   {id:'hex', name:'ヘックスシールド', cat:'magic', params:[S('スケール',2,30,8,0.5), S('線の太さ',0.01,0.3,0.06), S('セルの明暗',0,1,0.5), S('グロー',0,1,0.5), S('明滅の速さ',0,3,0.8)]},
   {id:'runes', name:'ルーンの輪', cat:'magic', rot:true, params:[I('文字の数',8,64,24), S('外側の半径',0.3,0.95,0.8), S('帯の太さ',0.05,0.4,0.16), S('線の太さ',0.002,0.03,0.01,0.001), I('1ループの回転数',-3,3,1)]},
+  {id:'flame', name:'炎', cat:'fire', params:[I('ノイズの細かさ',2,12,4), S('幅',0.1,1,0.75), S('先端のとがり',0.3,3,1.1), S('ゆらぎ',0,1.5,0.45), S('立ちのぼる速さ',0,3,1.2), I('ディテール',1,6,4)]},
+  {id:'smoke', name:'スモークパフ', cat:'fire', params:[S('大きさ',0.2,1,0.75), S('ぼかし',0.05,0.8,0.35), S('もこもこ',0,0.8,0.35), I('ノイズの細かさ',2,12,4), S('内側の模様',0,1,0.6), S('変化の速さ',0,2,0.3)]},
+  {id:'fireball', name:'火球', cat:'fire', params:[S('半径',0.2,1,0.8), S('中心の明るさ',0,1,0.4), S('乱れ',0,1.5,0.6), S('模様の強さ',0,1,0.6), I('模様の細かさ',2,24,8), S('速さ',0,2,0.6)]},
+  {id:'caustics', name:'コースティクス', cat:'water', tile:true, params:[I('スケール',2,16,5), S('線の太さ',0.02,0.5,0.15), S('ゆがみ',0,1,0.35), S('シャープさ',0.5,6,2), S('速さ',0,2,0.5)]},
+  {id:'ripple', name:'波紋', cat:'water', params:[S('輪の数',1,20,6,0.5), S('広がる速さ',0,3,0.8), S('輪の細さ',1,40,5,0.5), S('外側のフェード',0,4,1), S('ゆがみ',0,0.2,0.02,0.005)]},
+  {id:'splash', name:'水しぶき', cat:'water', params:[I('本数',6,64,24), S('最短の長さ',0.2,1,0.45), S('最長の長さ',0.2,1,0.9), S('太さ',0.005,0.08,0.03,0.001), S('しずくの大きさ',0,0.08,0.035,0.001), S('中心の空き',0,0.5,0.15)]},
+  {id:'sparkle', name:'スパークル', cat:'sparkle', tile:true, params:[I('密度',2,16,6), S('大きさ',0.1,1,0.45), S('大きさのばらつき',0,1,0.7), S('光線の強さ',0,1.5,1), S('またたく速さ',0,4,1.5), S('出現率',0,1,0.6)]},
+  {id:'bokeh', name:'ボケ玉', cat:'sparkle', tile:true, params:[I('密度',2,12,4), S('大きさ',0.1,1.2,0.6), S('大きさのばらつき',0,1,0.6), S('フチのぼかし',0,1,0.25), S('フチの明るさ',0,1,0.4), S('漂う速さ',0,1,0.1)]},
+  {id:'stars', name:'星空', cat:'sparkle', tile:true, params:[I('密度',8,96,32), S('星の大きさ',0.05,1,0.55), S('明暗の差',1,8,3), S('星雲',0,1,0.3), S('またたく速さ',0,4,1)]},
+  {id:'crescent', name:'三日月斬撃', cat:'slash', params:[S('半径',0.3,0.95,0.8), S('太さ',0.02,0.5,0.18), S('ぼかし',0,0.3,0.03), S('回転',0,1,0), S('筋の量',0,1,0.5), S('フチの光',0,1,0.5)]},
+  {id:'arc', name:'弧の軌跡', cat:'slash', params:[S('半径',0.2,0.95,0.7), S('幅',0.02,0.6,0.25), S('弧の長さ',0.1,1,0.5), S('先端の強さ',0.2,6,1.5), S('筋の量',0,1,0.6), S('回転',0,1,0)]},
+  {id:'hit', name:'ヒットマーク', cat:'slash', params:[I('トゲの数',4,24,10), S('外側の大きさ',0.3,1,0.85), S('内側の比率',0.1,0.8,0.4), S('ばらつき',0,1,0.5), S('フチ（0で塗り）',0,0.2,0), S('中心の穴',0,0.6,0)]},
 ];
 const PRESETS = {
   'Noctavia':[[0,'#000000'],[0.45,'#3c1a73'],[0.75,'#b98cff'],[1,'#ffffff']],
