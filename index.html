@@ -41,7 +41,7 @@ button,select,input{font:inherit;color:inherit}
 </style>
 <div class="app">
 <section class="stage">
-  <div class="brand"><div class="mark"></div><div><h1>Noctavia Texture Maker</h1><p>エフェクト用テクスチャをブラウザで作る（55種類）</p></div></div>
+  <div class="brand"><div class="mark"></div><div><h1>Noctavia Texture Maker</h1><p>エフェクト用テクスチャをブラウザで作る（61種類）</p></div></div>
   <div class="bar">
     <span class="lbl">表示</span>
     <div class="seg" id="segView"><button data-v="color" class="on">カラー</button><button data-v="alpha">アルファ</button><button data-v="normal">ノーマル</button></div>
@@ -141,6 +141,8 @@ h3{font-size:12px;color:var(--acc);margin:12px 0 2px;font-weight:600}
   </details>
   <details open><summary>書き出し</summary>
     <div class="row"><label for="res">解像度</label><select id="res"><option>256</option><option>512</option><option selected>1024</option><option>2048</option></select><span></span></div>
+    <div class="row"><label for="aa">アンチエイリアス</label><select id="aa"><option value="1">なし</option><option value="2">2×（標準）</option><option value="4">4×（高品質）</option></select><span></span></div>
+    <label class="check"><input type="checkbox" id="dither">ディザ（なめらかなグラデの縞を防ぐ）</label>
     <div class="btns"><button class="btn pri" id="savePng">PNGで保存</button></div>
     <h3>ノーマルマップ</h3>
     <div class="row"><label for="nStr">凹凸の強さ</label><input type="range" id="nStr" min="0.5" max="20" step="0.5"><output id="nStrOut"></output></div>
@@ -192,7 +194,7 @@ uniform float uWarpAmt; uniform float uWarpScale; uniform float uWarpSpeed;
 float gSeed = 0.0;
 uniform int uPolar; uniform float uBright; uniform float uContrast; uniform float uGamma;
 uniform int uInvert; uniform float uToon; uniform int uMask; uniform float uMaskSoft;
-uniform int uOut; uniform int uAlphaMode; uniform sampler2D uRamp;
+uniform int uOut; uniform int uAlphaMode; uniform sampler2D uRamp; uniform int uDither;
 out vec4 fragColor;
 const float TAU = 6.28318530718;
 const float PI = 3.14159265359;
@@ -295,6 +297,43 @@ float yMain(float x, float amp, float sc, float tq){
   float taper = pow(max(sin(PI * clamp(x, 0.0, 1.0)), 0.0), 0.6);
   return 0.5 + fbm(vec2(x, 0.5), vec2(sc, 1.0), tq * 7.31, 5, 0.55, 0) * amp * 2.2 * taper;
 }
+// ---- lightning helpers: piecewise-linear noise gives sharp kinks like real bolts
+float lin1(float x, float sd){ float i = floor(x); return mix(hash12(vec2(i, sd)), hash12(vec2(i + 1.0, sd)), fract(x)) * 2.0 - 1.0; }
+float jag(float x, float sd, float rough){
+  float s = 0.0, a = 0.5, n = 0.0, fr = 1.0;
+  for(int k = 0; k < 5; k++){ s += a * lin1(x * fr, sd + float(k) * 13.1); n += a; a *= rough; fr *= 2.17; }
+  return s / n;
+}
+// periodic version (period in x), for closed rings
+float jagP(float x, float per, float sd, float rough){
+  float s = 0.0, a = 0.5, n = 0.0, fr = 1.0;
+  for(int k = 0; k < 5; k++){
+    float xx = x * fr; float P = per * fr; float i = floor(xx);
+    s += a * (mix(hash12(vec2(mod(i, P), sd + float(k))), hash12(vec2(mod(i + 1.0, P), sd + float(k))), fract(xx)) * 2.0 - 1.0);
+    n += a; a *= rough; fr *= 2.0;
+  }
+  return s / n;
+}
+vec2 boltPoint(vec2 A, vec2 B, float t, float amp, float freq, float rough, float sd){
+  vec2 d = B - A; vec2 nrm = normalize(vec2(-d.y, d.x));
+  return A + d * t + nrm * jag(t * freq, sd, rough) * amp * length(d) * sin(PI * t);
+}
+// distance to a jagged bolt from A to B (far pixels get the cheap straight-line estimate)
+float boltD(vec2 p, vec2 A, vec2 B, float amp, float freq, float rough, float sd, float reach, int segs){
+  float base = segD(p, A, B);
+  if(base > amp * length(B - A) * 1.3 + reach) return base;
+  float best = 1e9; vec2 prev = A;
+  for(int i = 1; i <= 40; i++){
+    if(i > segs) break;
+    vec2 cur = boltPoint(A, B, float(i) / float(segs), amp, freq, rough, sd);
+    best = min(best, segD(p, prev, cur)); prev = cur;
+  }
+  return best;
+}
+// white-hot core + two glow layers
+float boltShade(float d, float core, float glow){
+  return (1.0 - smoothstep(core * 0.5, core * 0.5 + aaw() * 1.5, d)) + exp(-d / max(glow, 1e-4)) * 0.55 + exp(-d / max(glow * 4.0, 1e-4)) * 0.18;
+}
 vec2 hexCell(vec2 p){
   float q = (0.57735027 * p.x - 0.33333333 * p.y);
   float r = 0.66666667 * p.y;
@@ -338,7 +377,10 @@ float tmpl(vec2 uv, float t){
     v = pow(clamp(1.0 - abs(n) * 2.2, 0.0, 1.0), uP[2]);
   }
 #elif TYPE == 7
-  { v = pow(clamp(1.0 - r / uP[0], 0.0, 1.0), uP[1]); }
+  {
+    float x = clamp(r / uP[0], 0.0, 1.0);
+    v = pow(1.0 - x * x * (3.0 - 2.0 * x), uP[1]);
+  }
 #elif TYPE == 8
   { v = fillSD(r - uP[0], uP[1], uP[2]); }
 #elif TYPE == 9
@@ -355,9 +397,12 @@ float tmpl(vec2 uv, float t){
 #elif TYPE == 12
   {
     float a = atan(c.y, c.x) + uP[4]*TAU;
-    float rays = pow(abs(cos(a * floor(uP[0]) * 0.5)), uP[1]) * pow(clamp(1.0 - r / uP[2], 0.0, 1.0), 1.6);
+    float fall = pow(clamp(1.0 - r / uP[2], 0.0, 1.0), 1.6);
+    float rays = pow(abs(cos(a * floor(uP[0]) * 0.5)), uP[1]) * fall;
+    float soft = pow(abs(cos(a * floor(uP[0]) * 0.5)), uP[1] * 0.12) * fall * 0.18;
     float core = pow(clamp(1.0 - r / max(uP[3], 0.001), 0.0, 1.0), 2.5);
-    v = clamp(rays + core, 0.0, 1.0);
+    float halo = exp(-r / (uP[3] * 0.6 + 0.02)) * 0.35;
+    v = clamp(rays + soft + core + halo, 0.0, 1.0);
   }
 #elif TYPE == 13
   {
@@ -374,11 +419,12 @@ float tmpl(vec2 uv, float t){
     float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
     float h1 = hash12(vec2(cell, tq)), h2 = hash12(vec2(cell + 31.7, tq)), h3 = hash12(vec2(cell + 77.1, tq));
     float present = step(uP[3]*0.6, h1);
-    float w = uP[2] * mix(1.0, 0.2 + h2, uP[3]);
-    float e = 0.5 * w;
-    float line = 1.0 - smoothstep(e * (1.0 - uP[4]) - 0.001, e, abs(fr - 0.5));
     float st = uP[1] + h3 * uP[3] * 0.35;
-    v = present * line * smoothstep(st, st + 0.12 + uP[4]*0.25, r);
+    float grow = smoothstep(st, st + 0.35, r);
+    float w = uP[2] * mix(1.0, 0.2 + h2, uP[3]) * (0.25 + 0.75 * grow);
+    float e = 0.5 * w;
+    float line = 1.0 - smoothstep(e * (1.0 - uP[4]) - 0.001, e + 0.002, abs(fr - 0.5));
+    v = present * line * smoothstep(st, st + 0.12 + uP[4]*0.25, r) * (0.6 + 0.4 * h2);
   }
 #elif TYPE == 15
   {
@@ -386,10 +432,13 @@ float tmpl(vec2 uv, float t){
     float h1 = hash12(vec2(cell, 1.3)), h2 = hash12(vec2(cell, 5.9)), h3 = hash12(vec2(cell, 9.1));
     float cen = 0.5 + (h1 - 0.5) * 0.7;
     float L = mix(uP[1], uP[2], h2);
-    float arc = (fr - cen) * TAU * r / N;
-    float th = uP[3] * (1.0 - smoothstep(uP[4], L, r));
-    float line = 1.0 - smoothstep(th*0.5, th*0.5 + aaw()*2.0, abs(arc));
-    v = line * step(uP[4], r) * (1.0 - smoothstep(L*0.85, L, r)) * (0.55 + 0.45*h3);
+    float arc = abs((fr - cen) * TAU * r / N);
+    float along = clamp((r - uP[4]) / max(L - uP[4], 1e-4), 0.0, 1.0);
+    float th = uP[3] * (1.0 - along * 0.85);
+    float mask = step(uP[4], r) * (1.0 - smoothstep(L*0.85, L, r)) * (0.55 + 0.45*h3);
+    float line = 1.0 - smoothstep(th*0.5, th*0.5 + aaw()*2.0, arc);
+    float glow = exp(-arc / (th * 1.5 + 0.003)) * 0.4 * (1.0 - along * 0.5);
+    v = clamp((line + glow) * mask, 0.0, 1.0);
   }
 #elif TYPE == 16
   {
@@ -417,22 +466,22 @@ float tmpl(vec2 uv, float t){
 #elif TYPE == 19
   {
     float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
-    float y = yMain(uv.x, uP[0], uP[1], tq);
-    float d = abs(uv.y - y);
-    v = (1.0 - smoothstep(uP[2]*0.5, uP[2]*0.5 + aaw()*2.0, d)) + exp(-d / uP[3]) * 0.55;
-    for(int b = 0; b < 4; b++){
-      if(float(b) >= uP[4]) break;
-      float xs = 0.12 + 0.6 * hash12(vec2(float(b), tq + 0.5));
-      float len = 0.15 + 0.3 * hash12(vec2(float(b) + 9.0, tq));
-      float dir = (hash12(vec2(float(b) + 4.0, tq)) - 0.5) * 1.6;
-      float lx = uv.x - xs;
-      if(lx > 0.0 && lx < len){
-        float by = yMain(xs, uP[0], uP[1], tq) + lx * dir + fbm(vec2(uv.x, 0.25), vec2(uP[1]*2.0, 1.0), tq*3.3 + float(b)*11.0, 4, 0.5, 0) * uP[0] * lx * 2.5;
-        float bd = abs(uv.y - by); float fade = 1.0 - lx / len;
-        v += ((1.0 - smoothstep(uP[2]*0.35, uP[2]*0.35 + aaw()*2.0, bd)) + exp(-bd / (uP[3]*0.6)) * 0.4) * fade * 0.8;
-      }
+    float sd = tq * 7.77 + 3.0;
+    vec2 A = vec2(-0.02, 0.5), B = vec2(1.02, 0.5);
+    float reach = uP[3] * 8.0;
+    float acc = boltShade(boltD(uv, A, B, uP[0], uP[1], 0.55, sd, reach, 32), uP[2], uP[3]);
+    for(int k = 0; k < 4; k++){
+      if(float(k) >= uP[4]) break;
+      float fk = float(k);
+      float ts = 0.12 + 0.65 * hash12(vec2(sd, fk + 4.0));
+      vec2 S = boltPoint(A, B, ts, uP[0], uP[1], 0.55, sd);
+      float ang = (hash12(vec2(sd, fk + 9.0)) < 0.5 ? -1.0 : 1.0) * (0.3 + 0.5 * hash12(vec2(sd, fk + 12.0)));
+      vec2 E = S + vec2(cos(ang), sin(ang)) * (0.15 + 0.3 * hash12(vec2(sd, fk + 15.0)));
+      float tb = clamp(dot(uv - S, E - S) / dot(E - S, E - S), 0.0, 1.0);
+      float d2 = boltD(uv, S, E, uP[0] * 0.9, uP[1] * 0.8, 0.55, sd + fk * 11.0, reach, 20);
+      acc = max(acc, boltShade(d2, uP[2] * 0.6 * (1.0 - tb * 0.7), uP[3] * 0.7) * (1.0 - tb * 0.6) * 0.85);
     }
-    v = clamp(v, 0.0, 1.0);
+    v = clamp(acc, 0.0, 1.0);
   }
 #elif TYPE == 20
   {
@@ -830,6 +879,117 @@ float tmpl(vec2 uv, float t){
     else v = fract(r * N * 0.5);
     v = mix(v, fbm(uv, vec2(4.0), 0.0, 4, 0.5, 0) * 0.85 + 0.5, uP[2]);
   }
+#elif TYPE == 55
+  {
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    float sd = tq * 7.77 + 1.0;
+    vec2 A = vec2(0.5 + (hash12(vec2(sd, 1.0)) - 0.5) * 0.3, 1.03), B = vec2(0.5 + (hash12(vec2(sd, 2.0)) - 0.5) * 0.4, -0.03);
+    float reach = uP[3] * 8.0;
+    float acc = boltShade(boltD(uv, A, B, uP[0], 6.0, uP[1], sd, reach, 36), uP[2], uP[3]);
+    for(int k = 0; k < 6; k++){
+      if(float(k) >= uP[4]) break;
+      float fk = float(k);
+      float ts = 0.12 + 0.62 * hash12(vec2(sd, fk + 3.0));
+      vec2 S = boltPoint(A, B, ts, uP[0], 6.0, uP[1], sd);
+      vec2 dm = normalize(B - A);
+      float ang = (hash12(vec2(sd, fk + 5.0)) < 0.5 ? -1.0 : 1.0) * (0.35 + 0.45 * hash12(vec2(sd, fk + 6.0)));
+      vec2 E = S + rot2(dm, ang) * (0.15 + 0.25 * hash12(vec2(sd, fk + 7.0)));
+      float tb = clamp(dot(uv - S, E - S) / dot(E - S, E - S), 0.0, 1.0);
+      float d2 = boltD(uv, S, E, uP[0] * 0.9, 5.0, uP[1], sd + fk * 11.0, reach, 18);
+      acc = max(acc, boltShade(d2, uP[2] * 0.6 * (1.0 - tb * 0.7), uP[3] * 0.7) * (1.0 - tb * 0.6) * 0.85);
+      if(hash12(vec2(sd, fk + 8.0)) > 0.45){
+        vec2 S2 = boltPoint(S, E, 0.5, uP[0] * 0.9, 5.0, uP[1], sd + fk * 11.0);
+        vec2 E2 = S2 + rot2(normalize(E - S), -ang * 0.8) * 0.12;
+        float t2 = clamp(dot(uv - S2, E2 - S2) / dot(E2 - S2, E2 - S2), 0.0, 1.0);
+        acc = max(acc, boltShade(boltD(uv, S2, E2, uP[0], 4.0, uP[1], sd + fk * 23.0, reach, 12), uP[2] * 0.35 * (1.0 - t2 * 0.7), uP[3] * 0.5) * (1.0 - t2 * 0.7) * 0.6);
+      }
+    }
+    v = clamp(acc, 0.0, 1.0);
+  }
+#elif TYPE == 56
+  {
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    vec2 A = vec2(0.03, 0.5), B = vec2(0.97, 0.5);
+    float reach = uP[4] * 8.0; float acc = 0.0;
+    for(int k = 0; k < 4; k++){
+      if(float(k) >= uP[0]) break;
+      float fk = float(k);
+      float d = boltD(uv, A, B, uP[1] * (1.0 - fk * 0.15), 5.0 + fk, uP[2], tq * 5.3 + fk * 17.0, reach, 32);
+      acc = max(acc, boltShade(d, uP[3] * (k == 0 ? 1.0 : 0.55), uP[4]) * (k == 0 ? 1.0 : 0.65));
+    }
+    acc += exp(-length(uv - A) / 0.03) * 0.6 + exp(-length(uv - B) / 0.03) * 0.6;
+    v = clamp(acc, 0.0, 1.0);
+  }
+#elif TYPE == 57
+  {
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    vec2 C = vec2(0.5);
+    float reach = uP[4] * 8.0; float acc = 0.0;
+    for(int k = 0; k < 16; k++){
+      if(float(k) >= uP[0]) break;
+      float fk = float(k);
+      float ang = (fk + hash12(vec2(fk, tq + 1.0)) * 0.8) / uP[0] * TAU;
+      vec2 E = C + vec2(cos(ang), sin(ang)) * uP[1] * 0.5 * (0.7 + 0.3 * hash12(vec2(fk, tq + 2.0)));
+      float tb = clamp(dot(uv - C, E - C) / dot(E - C, E - C), 0.0, 1.0);
+      float d = boltD(uv, C, E, 0.16, 4.0, uP[2], tq * 3.1 + fk * 7.0, reach, 24);
+      acc = max(acc, boltShade(d, uP[3] * (1.0 - tb * 0.5), uP[4]) * (0.55 + 0.45 * tb));
+    }
+    float rr = length(uv - C);
+    acc += exp(-rr / 0.07) * 0.9 + exp(-rr / 0.2) * 0.25;
+    v = clamp(acc, 0.0, 1.0);
+  }
+#elif TYPE == 58
+  {
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    float f = floor(uP[2]); float acc = 0.0;
+    for(int k = 0; k < 2; k++){
+      float fk = float(k);
+      float off = jagP(a01 * f, f, tq * 4.1 + fk * 9.0, 0.6) * uP[1] * (k == 0 ? 1.0 : 0.8);
+      float d = abs(r - (uP[0] + off)) * 0.5;
+      acc = max(acc, boltShade(d, uP[3] * (k == 0 ? 1.0 : 0.55), uP[4]) * (k == 0 ? 1.0 : 0.7));
+    }
+    v = clamp(acc, 0.0, 1.0);
+  }
+#elif TYPE == 59
+  {
+    float tq = uP[5] > 0.0 ? floor(t * uP[5]) : 0.0;
+    float N = floor(uP[0]); vec2 p = uv * N; vec2 i0 = floor(p); vec2 f = fract(p);
+    float acc = 0.0;
+    for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+      vec2 g = vec2(x, y); vec2 cid = mod(i0 + g, N);
+      if(hash12(cid + tq * 1.7) > uP[2]) continue;
+      vec3 h = hash33(vec3(cid, tq + 61.0)) * 0.5 + 0.5;
+      vec2 P1 = g + 0.15 + h.xy * 0.7;
+      float ang = h.z * TAU;
+      vec2 P2 = P1 + vec2(cos(ang), sin(ang)) * uP[1] * (0.5 + 0.5 * h.x);
+      float d = boltD(f, P1, P2, 0.3, 4.0, 0.6, h.y * 50.0 + tq, uP[4] * N * 8.0, 12) / N;
+      acc = max(acc, boltShade(d, uP[3], uP[4]));
+    }
+    v = clamp(acc, 0.0, 1.0);
+  }
+#elif TYPE == 60
+  {
+    // classic ⚡ silhouette as a polygon SDF (sharp corners, optional rounding)
+    vec2 q = (uv - 0.5) / uP[0];
+    q.x -= q.y * uP[2];
+    q.x /= uP[1];
+    vec2 P[7];
+    P[0] = vec2(-0.05, 0.45); P[1] = vec2(0.20, 0.45); P[2] = vec2(0.04, 0.08); P[3] = vec2(0.22, 0.08);
+    P[4] = vec2(-0.14, -0.46); P[5] = vec2(-0.01, -0.03); P[6] = vec2(-0.20, -0.03);
+    float d = dot(q - P[0], q - P[0]); float sg = 1.0;
+    for(int i = 0, j = 6; i < 7; j = i, i++){
+      vec2 e = P[j] - P[i]; vec2 w = q - P[i];
+      vec2 bb = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+      d = min(d, dot(bb, bb));
+      bvec3 cnd = bvec3(q.y >= P[i].y, q.y < P[j].y, e.x * w.y > e.y * w.x);
+      if(all(cnd) || all(not(cnd))) sg *= -1.0;
+    }
+    d = sg * sqrt(d) * uP[0] * min(uP[1], 1.0) - uP[5];
+    float inner = fillSD(d, 0.0, 0.0);
+    float rim = uP[3] > 0.0 ? fillSD(d - uP[3], 0.0, 0.0) * 0.5 : 0.0;
+    float glow = exp(-max(d, 0.0) / max(uP[4], 1e-4)) * 0.45 * step(0.0001, uP[4]);
+    v = clamp(max(max(inner, rim), glow), 0.0, 1.0);
+  }
 #endif
   return v;
 }
@@ -889,12 +1049,14 @@ void main(){
   if(uMask == 1){ float rr = length(uv * 2.0 - 1.0); v *= 1.0 - smoothstep(1.0 - uMaskSoft - 0.001, 1.0, rr); }
   else if(uMask == 2){ vec2 e = min(uv, 1.0 - uv) * 2.0; v *= smoothstep(0.0, uMaskSoft + 0.001, min(e.x, e.y)); }
   v = clamp(v, 0.0, 1.0);
-  if(uOut == 1){ fragColor = vec4(v, v, v, 1.0); return; }
+  float dn = 0.0;
+  if(uDither == 1){ vec2 q = floor(gl_FragCoord.xy); dn = (fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453) + fract(sin(dot(q, vec2(39.3468, 11.135))) * 24634.6345) - 1.0) / 255.0; }
+  if(uOut == 1){ fragColor = vec4(vec3(v + dn), 1.0); return; }
   vec3 col = texture(uRamp, vec2(v * 0.996 + 0.002, 0.5)).rgb;
-  if(uAlphaMode == 0) fragColor = vec4(col, v);
-  else if(uAlphaMode == 1) fragColor = vec4(col, 1.0);
-  else if(uAlphaMode == 2) fragColor = vec4(vec3(v), 1.0);
-  else fragColor = vec4(col * v, 1.0);
+  if(uAlphaMode == 0) fragColor = vec4(col + dn, clamp(v + dn, 0.0, 1.0));
+  else if(uAlphaMode == 1) fragColor = vec4(col + dn, 1.0);
+  else if(uAlphaMode == 2) fragColor = vec4(vec3(v + dn), 1.0);
+  else fragColor = vec4(col * v + dn, 1.0);
 }
 </script>
 <script id="fs-normal" type="x-shader/x-fragment">#version 300 es
@@ -908,6 +1070,20 @@ void main(){
   vec3 n = normalize(vec3((l - rr) * uStr, (d - u) * uStr, 1.0));
   if(uDX == 1) n.y = -n.y;
   fragColor = vec4(n * 0.5 + 0.5, 1.0);
+}
+</script>
+<script id="fs-down" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform sampler2D uSrc; uniform int uSS;
+out vec4 fragColor;
+void main(){
+  ivec2 base = ivec2(gl_FragCoord.xy) * uSS;
+  vec4 acc = vec4(0.0);
+  for(int y = 0; y < 4; y++){ if(y >= uSS) break;
+    for(int x = 0; x < 4; x++){ if(x >= uSS) break;
+      vec4 c = texelFetch(uSrc, base + ivec2(x, y), 0); acc += vec4(c.rgb * c.a, c.a); } }
+  acc /= float(uSS * uSS);
+  fragColor = acc.a > 0.0 ? vec4(acc.rgb / acc.a, acc.a) : vec4(0.0);
 }
 </script>
 <script id="fs-show" type="x-shader/x-fragment">#version 300 es
@@ -930,7 +1106,7 @@ void main(){
 
 <script>
 {
-const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣'],['fire','炎・煙'],['water','水'],['sparkle','キラキラ'],['slash','斬撃'],['pattern','パターン']];
+const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣'],['fire','炎・煙'],['water','水'],['sparkle','キラキラ'],['slash','斬撃'],['thunder','雷'],['pattern','パターン']];
 const S = (label, min, max, def, step, extra) => Object.assign({label, min, max, def, step: step ?? 0.01}, extra || {});
 const I = (label, min, max, def, step) => S(label, min, max, def, step || 1, {int: true});
 const O = (label, opts, def) => ({label, opts, def, min: 0, max: opts.length - 1, step: 1, int: true});
@@ -955,7 +1131,7 @@ const TEMPLATES = [
   {id:'godrays', name:'放射光', cat:'radial', params:[I('筋の数',2,64,16), I('オクターブ',1,6,3), S('コントラスト',0.5,4,1.6), S('減衰',0.2,6,1), S('速さ',0,2,0.3)]},
   {id:'slash', name:'スラッシュ軌跡', cat:'radial', tile:'x', params:[S('先端の強さ',0.2,6,1), S('外側への寄り',0.2,8,1.2), S('筋の量',0,1,0.6), I('筋の細かさ',2,64,20), S('流れる速さ',0,2,0.5), S('フチのキレ',0,1,0.6)]},
   {id:'beam', name:'ビーム', cat:'radial', tile:'x', params:[S('芯の太さ',0.005,0.3,0.05,0.005), S('グロー',0.01,0.5,0.12), S('ノイズ量',0,1,0.4), I('ノイズの細かさ',1,16,4), S('流れる速さ',0,4,1.5), S('端のフェード',0,0.5,0)]},
-  {id:'lightning', name:'稲妻', cat:'radial', params:[S('振れ幅',0,0.4,0.18), I('細かさ',1,16,6), S('芯の太さ',0.002,0.05,0.008,0.001), S('グロー',0.005,0.2,0.04,0.005), I('枝の数',0,4,2), S('切り替え（fps）',0,30,10,1)]},
+  {id:'lightning', name:'稲妻（横）', cat:'thunder', params:[S('振れ幅',0,0.4,0.18), I('細かさ',1,16,6), S('芯の太さ',0.002,0.05,0.008,0.001), S('グロー',0.005,0.2,0.04,0.005), I('枝の数',0,4,2), S('切り替え（fps）',0,30,10,1)]},
   {id:'magic', name:'魔法陣', cat:'magic', rot:true, params:[I('星の頂点数',3,12,6), I('星のとび',1,5,2), I('文字の数',8,64,28), S('線の太さ',0.002,0.03,0.008,0.001), S('内側の装飾',0,1,0.7), I('1ループの回転数',-3,3,1)]},
   {id:'hex', name:'ヘックスシールド', cat:'magic', params:[S('スケール',2,30,8,0.5), S('線の太さ',0.01,0.3,0.06), S('セルの明暗',0,1,0.5), S('グロー',0,1,0.5), S('明滅の速さ',0,3,0.8)]},
   {id:'runes', name:'ルーンの輪', cat:'magic', rot:true, params:[I('文字の数',8,64,24), S('外側の半径',0.3,0.95,0.8), S('帯の太さ',0.05,0.4,0.16), S('線の太さ',0.002,0.03,0.01,0.001), I('1ループの回転数',-3,3,1)]},
@@ -991,6 +1167,12 @@ const TEMPLATES = [
   {id:'stripes', name:'ストライプ', cat:'pattern', tile:true, params:[I('本数',1,32,8), S('線の割合',0.05,0.95,0.5), S('ぼかし',0,0.5,0.05), O('向き',['横','縦','斜め'],0), S('流れる速さ',-2,2,0)]},
   {id:'dots', name:'ドット', cat:'pattern', tile:true, params:[I('数',2,32,8), S('大きさ',0.05,1,0.5), S('ぼかし',0,0.5,0.1), O('並び',['格子','ずらし'],0), S('大きさのグラデ',0,1,0)]},
   {id:'wipe', name:'トランジション', cat:'pattern', params:[O('形',['ブラインド','チェッカー','ランダムタイル','リング'],0), I('分割数',2,24,8), S('ノイズ',0,1,0)]},
+  {id:'bolt', name:'落雷', cat:'thunder', params:[S('振れ幅',0,0.3,0.12,0.005), S('ギザギザ',0.3,0.8,0.55), S('芯の太さ',0.002,0.04,0.008,0.001), S('グロー',0.005,0.15,0.03,0.005), I('枝の数',0,6,3), S('切り替え（fps）',0,30,12,1)]},
+  {id:'arcs', name:'電弧（多重）', cat:'thunder', tile:'x', params:[I('本数',1,4,3), S('振れ幅',0,0.3,0.1,0.005), S('ギザギザ',0.3,0.8,0.55), S('芯の太さ',0.002,0.04,0.006,0.001), S('グロー',0.005,0.15,0.025,0.005), S('切り替え（fps）',0,30,15,1)]},
+  {id:'plasma', name:'プラズマ放電', cat:'thunder', params:[I('本数',2,16,7), S('長さ',0.3,1,0.9), S('ギザギザ',0.3,0.8,0.6), S('芯の太さ',0.002,0.04,0.006,0.001), S('グロー',0.005,0.15,0.03,0.005), S('切り替え（fps）',0,30,12,1)]},
+  {id:'ringbolt', name:'電撃リング', cat:'thunder', params:[S('半径',0.2,0.9,0.65), S('振れ幅',0,0.15,0.05,0.005), I('細かさ',4,48,16), S('芯の太さ',0.002,0.04,0.006,0.001), S('グロー',0.005,0.15,0.03,0.005), S('切り替え（fps）',0,30,12,1)]},
+  {id:'sparkarcs', name:'バチバチ', cat:'thunder', tile:true, params:[I('密度',2,12,4), S('長さ',0.2,1.5,1.1), S('出現率',0,1,0.7), S('芯の太さ',0.002,0.03,0.005,0.001), S('グロー',0.005,0.1,0.02,0.005), S('切り替え（fps）',0,30,15,1)]},
+  {id:'anime', name:'アニメ調の稲妻 ⚡', cat:'thunder', params:[S('サイズ',0.4,1.8,0.95), S('横幅',0.5,2,1), S('傾き',-0.6,0.6,0), S('フチの太さ',0,0.06,0.015,0.002), S('グロー',0,0.15,0.04,0.005), S('角の丸み',0,0.03,0,0.001)]},
 ];
 const PRESETS = {
   'Noctavia':[[0,'#000000'],[0.45,'#3c1a73'],[0.75,'#b98cff'],[1,'#ffffff']],
@@ -1007,7 +1189,7 @@ const POST = [
   ['toon','トゥーン階調（0でオフ）',0,8,1],['maskSoft','マスクのぼかし',0,1,0.01],
 ];
 const DEFAULT = {type:0, p:null, seed:0, bright:0, contrast:1, gamma:1, toon:0, invert:false, polar:false, seamless:false, mask:0, maskSoft:0.3,
-  stops:PRESETS['Noctavia'].map(s => s.slice()), alphaMode:0, time:0, dur:2, loop:true, res:1024, nStr:6, nDX:true, sheetN:4, sheetSize:2048};
+  stops:PRESETS['Noctavia'].map(s => s.slice()), alphaMode:0, time:0, dur:2, loop:true, res:1024, nStr:6, nDX:true, sheetN:4, sheetSize:2048, aa:2, dither:true};
 const defP = i => { const p = TEMPLATES[i].params.map(q => q.def); while(p.length < 8) p.push(0); return p; };
 const GLOW_INDEX = TEMPLATES.findIndex(t => t.id === 'glow');
 const defLayer = () => { const p = defP(GLOW_INDEX); p[0] = 1; p[1] = 0.8; return {on: false, type: GLOW_INDEX, p, seed: 0, blend: 0, mix: 1, invert: false}; };
@@ -1064,8 +1246,8 @@ function genProg(type, seam, loop, typeB){
   }
   return genCache.get(key);
 }
-let PN, PS;
-try { PN = progSrc($('fs-normal').textContent.trim()); PS = progSrc($('fs-show').textContent.trim()); }
+let PN, PS, PD;
+try { PN = progSrc($('fs-normal').textContent.trim()); PS = progSrc($('fs-show').textContent.trim()); PD = progSrc($('fs-down').textContent.trim()); }
 catch(e){ status('シェーダーのエラー: ' + e.message.slice(0, 120)); console.error(e); throw e; }
 const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
@@ -1125,7 +1307,32 @@ function gen(s, tg, x, y, w, h, out, time){
   gl.uniform1i(L('uInvert'), s.invert ? 1 : 0); gl.uniform1f(L('uToon'), s.toon); gl.uniform1i(L('uMask'), +s.mask);
   gl.uniform1f(L('uMaskSoft'), s.maskSoft); gl.uniform1i(L('uOut'), out); gl.uniform1i(L('uAlphaMode'), +s.alphaMode);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rampTex); gl.uniform1i(L('uRamp'), 0);
+  gl.uniform1i(L('uDither'), s.dither === false ? 0 : 1);
+  if(w * h <= 1024 * 1024){ gl.drawArrays(gl.TRIANGLES, 0, 3); return; }
+  // big targets are drawn in tiles so one draw never runs long enough to trip the GPU watchdog
+  gl.enable(gl.SCISSOR_TEST);
+  for(let ty = 0; ty < h; ty += 512) for(let tx = 0; tx < w; tx += 512){
+    gl.scissor(x + tx, y + ty, Math.min(512, w - tx), Math.min(512, h - ty));
+    gl.drawArrays(gl.TRIANGLES, 0, 3); gl.flush();
+  }
+  gl.disable(gl.SCISSOR_TEST);
+}
+const MAX_TEX = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+// supersampling factor for a final size R (keeps the working texture at most 4096 and within GPU limits)
+const ssFor = R => Math.max(1, Math.min(+st.aa || 1, Math.floor(Math.min(4096, MAX_TEX) / R)));
+function downsample(src, dst, ss){
+  gl.useProgram(PD); gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, dst.w, dst.h);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.tex);
+  gl.uniform1i(PD.loc('uSrc'), 0); gl.uniform1i(PD.loc('uSS'), ss);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+// render settings s at R×R with anti-aliasing; returns a target the caller frees
+function renderAA(s, R, out, time){
+  const ss = ssFor(R);
+  const big = target(R * ss, R * ss);
+  gen(s, big, 0, 0, R * ss, R * ss, out, time);
+  if(ss === 1) return big;
+  const small = target(R, R); downsample(big, small, ss); big.free(); return small;
 }
 function normalPass(hT, nT, s){
   gl.bindTexture(gl.TEXTURE_2D, hT.tex);
@@ -1230,22 +1437,23 @@ $('mClose').onclick = () => $('modal').classList.remove('on');
 const baseName = () => 'Noctavia_' + TEMPLATES[st.type].id + '_s' + st.seed;
 $('savePng').onclick = async () => {
   const R = +st.res; status('書き出し中…');
-  const tg = target(R, R); gen(st, tg, 0, 0, R, R, 0, st.time);
+  const tg = renderAA(st, R, 0, st.time);
   const c = await targetPNG(tg); tg.free(); await deliver(c, baseName() + '_' + R + '.png');
 };
 $('saveNormal').onclick = async () => {
   const R = +st.res; status('ノーマルマップを書き出し中…');
-  const h = target(R, R), n = target(R, R);
-  gen(st, h, 0, 0, R, R, 1, st.time); normalPass(h, n, st);
+  const h = renderAA(st, R, 1, st.time), n = target(R, R);
+  normalPass(h, n, st);
   const c = await targetPNG(n); h.free(); n.free(); await deliver(c, baseName() + '_normal_' + R + '.png');
 };
 $('saveSheet').onclick = async () => {
-  const N = +st.sheetN, Z = +st.sheetSize, F = Z / N; status('スプライトシートを書き出し中…');
-  const tg = target(Z, Z); gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  const N = +st.sheetN, Z = +st.sheetSize, ss = ssFor(Z), ZZ = Z * ss, F = ZZ / N; status('スプライトシートを書き出し中…');
+  let tg = target(ZZ, ZZ); gl.bindFramebuffer(gl.FRAMEBUFFER, tg.fb); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
   for(let i = 0; i < N * N; i++){
     const col = i % N, row = Math.floor(i / N);
-    gen(st, tg, col * F, Z - (row + 1) * F, F, F, 0, (i / (N * N)) * st.dur);
+    gen(st, tg, col * F, ZZ - (row + 1) * F, F, F, 0, (i / (N * N)) * st.dur);
   }
+  if(ss > 1){ const small = target(Z, Z); downsample(tg, small, ss); tg.free(); tg = small; }
   const c = await targetPNG(tg); tg.free(); await deliver(c, baseName() + '_sheet' + N + 'x' + N + '_' + Z + '.png');
 };
 $('saveJson').onclick = async () => {
@@ -1290,14 +1498,12 @@ $('savePack').onclick = async () => {
   const R = +st.res; status('パックしたPNGを書き出し中…');
   const out = new Uint8Array(R * R * 4);
   for(let k = 3; k < out.length; k += 4) out[k] = 255; // empty alpha stays opaque
-  const tg = target(R, R);
   for(let i = 0; i < 4; i++){
     const snap = st.pack[i]; if(!snap) continue;
-    gen(fixState(snap), tg, 0, 0, R, R, 1, snap.time || 0);
-    const px = readPixels(tg);
+    const tg = renderAA(Object.assign(fixState(snap), {aa: st.aa}), R, 1, snap.time || 0);
+    const px = readPixels(tg); tg.free();
     for(let k = 0; k < R * R; k++) out[k * 4 + i] = px[k * 4];
   }
-  tg.free();
   await deliver(await encodePNG(R, R, out), 'Noctavia_pack_' + st.pack.map((s, i) => s ? CH[i] + TEMPLATES[s.type].id : '').filter(Boolean).join('_') + '_' + R + '.png');
 };
 
@@ -1457,12 +1663,13 @@ function syncAll(){
   $('alphaMode').value = st.alphaMode; $('time').max = st.dur; $('time').value = st.time; $('timeOut').textContent = (+st.time).toFixed(2) + '秒';
   $('dur').value = st.dur; $('durOut').textContent = (+st.dur).toFixed(1) + '秒'; $('loop').checked = st.loop;
   $('res').value = st.res; $('nStr').value = st.nStr; $('nStrOut').textContent = st.nStr; $('nDX').checked = st.nDX;
-  $('sheetN').value = st.sheetN; $('sheetSize').value = st.sheetSize;
+  $('sheetN').value = st.sheetN; $('sheetSize').value = st.sheetSize; $('aa').value = st.aa; $('dither').checked = st.dither !== false;
   dirty = true;
 }
 const bindCheck = (id, key) => { $(id).onchange = () => { st[key] = $(id).checked; if(key === 'polar') buildParams(); touch(); }; };
 bindCheck('invert', 'invert'); bindCheck('polar', 'polar'); bindCheck('seamless', 'seamless'); bindCheck('loop', 'loop'); bindCheck('nDX', 'nDX');
-['mask', 'alphaMode', 'res', 'sheetN', 'sheetSize'].forEach(id => { $(id).onchange = () => { st[id] = $(id).value; touch(); }; });
+bindCheck('dither', 'dither');
+['mask', 'alphaMode', 'res', 'sheetN', 'sheetSize', 'aa'].forEach(id => { $(id).onchange = () => { st[id] = $(id).value; touch(); }; });
 $('lOn').onchange = () => { st.layer.on = $('lOn').checked; touch(); };
 $('lType').onchange = () => { st.layer.type = +$('lType').value; st.layer.p = defP(st.layer.type); buildLayer(); touch(); };
 $('lBlend').onchange = () => { st.layer.blend = +$('lBlend').value; touch(); };
