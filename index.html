@@ -119,7 +119,7 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
 <div class="app">
 <header class="rail">
   <div class="brand"><h1><b>Noctavia</b> Texture</h1><p>Effect texture maker</p></div>
-  <div class="meta"><span><em>61</em> templates</span><span>WebGL2 / PNG / Sprite / Normal</span><span>エフェクト用テクスチャをブラウザで作る</span></div>
+  <div class="meta"><span><em>73</em> templates</span><span>WebGL2 / PNG / Sprite / Normal</span><span>エフェクト用テクスチャをブラウザで作る</span></div>
 </header>
 <section class="stage">
   <div class="bar">
@@ -284,6 +284,26 @@ vec3 voronoi(vec2 uv, float sc, float t, float jit){
   return vec3(sqrt(d1), sqrt(d2), id);
 }
 float aaw(){ return 2.0 / uRes.x; }
+float smin(float a, float b, float k){ float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+// exact distance to periodic voronoi borders (p in cell units, period n); returns (dist, cell id)
+vec2 vEdge(vec2 p, float n, float jit, float sd){
+  vec2 i = floor(p), f = fract(p), mr = vec2(0.0), mg = vec2(0.0); float md = 8.0, id = 0.0;
+  for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+    vec2 g = vec2(x, y); vec2 c = mod(i + g, n);
+    vec2 o = mix(vec2(0.5), hash33(vec3(c, sd)).xy * 0.5 + 0.5, jit);
+    vec2 r = g + o - f; float d = dot(r, r);
+    if(d < md){ md = d; mr = r; mg = g; id = hash12(c + sd); }
+  }
+  md = 8.0;
+  for(int y = -2; y <= 2; y++) for(int x = -2; x <= 2; x++){
+    vec2 g = mg + vec2(x, y); vec2 c = mod(i + g, n);
+    vec2 o = mix(vec2(0.5), hash33(vec3(c, sd)).xy * 0.5 + 0.5, jit);
+    vec2 r = g + o - f;
+    if(dot(mr - r, mr - r) > 1e-5) md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
+  }
+  return vec2(md, id);
+}
+float crackLine(float d, float w){ return 1.0 - smoothstep(w * 0.5, w * 0.5 + aaw() * 1.5, d); }
 float fillSD(float d, float soft, float outline){
   if(outline > 0.0) d = abs(d) - outline * 0.5;
   return 1.0 - smoothstep(-soft, aaw()*2.0, d);
@@ -1030,6 +1050,223 @@ float tmpl(vec2 uv, float t){
     float glow = exp(-max(d, 0.0) / max(uP[4], 1e-4)) * 0.45 * step(0.0001, uP[4]);
     v = clamp(max(max(inner, rim), glow), 0.0, 1.0);
   }
+#elif TYPE == 61
+  {
+    vec2 C = vec2(0.5); float acc = 0.0; float w = uP[3];
+    for(int k = 0; k < 16; k++){
+      if(float(k) >= uP[0]) break;
+      float fk = float(k);
+      float ang = (fk + (hash12(vec2(fk, 3.1)) - 0.5) * 0.7) / uP[0] * TAU;
+      vec2 E = C + vec2(cos(ang), sin(ang)) * uP[1] * 0.5 * (0.55 + 0.45 * hash12(vec2(fk, 4.7)));
+      float tb = clamp(dot(uv - C, E - C) / dot(E - C, E - C), 0.0, 1.0);
+      float d = boltD(uv, C, E, 0.1, 5.0, uP[2], fk * 7.3 + 1.0, w * 4.0, 22);
+      acc = max(acc, crackLine(d, w * (1.0 - tb * 0.8)));
+      if(hash12(vec2(fk, 8.8)) < uP[5]){
+        float ts = 0.35 + 0.35 * hash12(vec2(fk, 9.9));
+        vec2 S = boltPoint(C, E, ts, 0.1, 5.0, uP[2], fk * 7.3 + 1.0);
+        vec2 E2 = S + rot2(normalize(E - C), (hash12(vec2(fk, 2.2)) < 0.5 ? -1.0 : 1.0) * 0.6) * length(E - C) * 0.35;
+        float t2 = clamp(dot(uv - S, E2 - S) / dot(E2 - S, E2 - S), 0.0, 1.0);
+        acc = max(acc, crackLine(boltD(uv, S, E2, 0.12, 4.0, uP[2], fk * 13.1, w * 3.0, 12), w * 0.6 * (1.0 - t2 * 0.8)));
+      }
+    }
+    float rr = length(uv - C);
+    if(uP[4] > 0.0 && rr < uP[4] * 1.2){
+      vec2 e = vEdge(uv * 18.0 + fbm(uv, vec2(6.0), 0.0, 3, 0.5, 0) * 0.6, 18.0, 1.0, 5.0);
+      acc = max(acc, crackLine(e.x / 18.0, w * 0.7) * (1.0 - smoothstep(uP[4] * 0.7, uP[4] * 1.2, rr)));
+      acc = max(acc, (1.0 - smoothstep(0.0, uP[4] * 0.35, rr)) * 0.9);
+    }
+    v = acc;
+  }
+#elif TYPE == 62
+  {
+    float y = uv.y;
+    float cx = 0.5 + jag(y * 5.0, 3.0, uP[2]) * uP[0];
+    float ends = smoothstep(0.0, 0.18, y) * smoothstep(0.0, 0.18, 1.0 - y);
+    float wv = uP[1] * (0.45 + 0.55 * (fbm(vec2(0.3, y), vec2(1.0, 4.0), 0.0, 3, 0.5, 0) + 0.5)) * mix(0.25, 1.0, ends);
+    float d = abs(uv.x - cx) - wv * 0.5;
+    float acc = fillSD(d, 0.0, 0.0);
+    acc = max(acc, exp(-max(d, 0.0) / max(uP[5], 1e-4)) * 0.45 * step(0.0001, uP[5]));
+    for(int k = 0; k < 8; k++){
+      if(float(k) >= uP[3]) break;
+      float fk = float(k);
+      float ys = 0.12 + 0.76 * hash12(vec2(fk, 1.7));
+      vec2 S = vec2(0.5 + jag(ys * 5.0, 3.0, uP[2]) * uP[0], ys);
+      float side = hash12(vec2(fk, 2.9)) < 0.5 ? -1.0 : 1.0;
+      vec2 E = S + vec2(side * (0.12 + 0.2 * hash12(vec2(fk, 3.3))), (hash12(vec2(fk, 4.4)) - 0.5) * 0.25);
+      float tb = clamp(dot(uv - S, E - S) / dot(E - S, E - S), 0.0, 1.0);
+      acc = max(acc, crackLine(boltD(uv, S, E, 0.15, 4.0, uP[2], fk * 9.1, 0.02, 14), uP[1] * 0.35 * (1.0 - tb * 0.85)));
+    }
+    if(uP[4] > 0.0){
+      vec2 e = vEdge(uv * 10.0 + fbm(uv, vec2(5.0), 0.0, 3, 0.5, 0) * 0.5, 10.0, 1.0, 9.0);
+      acc = max(acc, crackLine(e.x / 10.0, 0.003) * uP[4] * exp(-abs(uv.x - cx) / 0.12) * ends);
+    }
+    v = clamp(acc, 0.0, 1.0);
+  }
+#elif TYPE == 63
+  {
+    float N = floor(uP[0]);
+    vec2 q = uv * N + vec2(fbm(uv, vec2(4.0), 0.0, 4, 0.5, 0), fbm(uv + 0.37, vec2(4.0), 0.0, 4, 0.5, 0)) * uP[2];
+    vec2 e = vEdge(q, N, 0.9, 3.0);
+    float wm = 1.0 + (fbm(uv, vec2(8.0), 0.0, 3, 0.5, 0)) * uP[3] * 2.0;
+    float w = uP[1] * max(wm, 0.15);
+    float crack = 1.0 - smoothstep(w * 0.5, w * 0.5 + aaw() * N * 1.5, e.x);
+    if(uP[4] > 0.0){
+      vec2 e2 = vEdge(q * 3.0, N * 3.0, 1.0, 11.0);
+      float keep = step(1.0 - uP[4], hash12(vec2(floor(e2.y * 97.0), 1.0)));
+      crack = max(crack, (1.0 - smoothstep(w * 0.9, w * 0.9 + aaw() * N * 4.5, e2.x)) * 0.8 * keep);
+    }
+    if(uP[5] > 0.5){
+      float plate = smoothstep(0.0, w * 3.0 + 0.08, e.x) * (0.75 + 0.25 * e.y);
+      v = plate * (1.0 - crack);
+    } else v = crack;
+  }
+#elif TYPE == 64
+  {
+    float N = floor(uP[0]);
+    vec2 q = uv * N + vec2(fbm(uv, vec2(3.0), 0.0, 3, 0.5, 0), fbm(uv + 0.51, vec2(3.0), 0.0, 3, 0.5, 0)) * uP[5];
+    vec2 e = vEdge(q, N, 0.85, 17.0);
+    float gap = uP[1] * 0.5;
+    float bevel = smoothstep(gap, gap + uP[2] + 0.001, e.x);
+    float hgt = 1.0 - uP[3] * e.y;
+    float grain = (fbm(uv, vec2(24.0), 0.0, 4, 0.5, 0) + 0.5) * uP[4];
+    v = clamp(bevel * (hgt - grain * 0.5 + uP[4] * 0.25), 0.0, 1.0);
+  }
+#elif TYPE == 65
+  {
+    float R = uP[0];
+    float n = fbm(vec2(a01, r * 0.5), vec2(12.0, 2.0), 0.0, 4, 0.5, 0) * uP[5];
+    float rr = r * (1.0 + n * 0.25);
+    float rim = exp(-pow((rr - R) / max(uP[1], 1e-3), 2.0));
+    float tex = fbm(uv, vec2(10.0), 0.0, 4, 0.5, 0) + 0.5;
+    float bowl = (1.0 - smoothstep(R * 0.85, R, rr)) * uP[2] * (0.55 + 0.45 * pow(rr / R, 2.0)) * (0.7 + 0.6 * tex);
+    float rc = floor(a01 * 56.0); float rh = hash12(vec2(rc, 71.0));
+    float rlen = R + uP[4] * (0.3 + 1.6 * rh) * step(0.35, rh);
+    float ray = (1.0 - smoothstep(0.1, 0.45, abs(fract(a01 * 56.0) - 0.5))) * (1.0 - smoothstep(rlen * 0.8, rlen, rr)) * (0.5 + 0.5 * hash12(vec2(rc, 72.0)));
+    float clump = smoothstep(0.35, 0.75, fbm(uv, vec2(14.0), 0.0, 3, 0.5, 0) + 0.5);
+    float ej = max(ray, clump * 0.5 * exp(-(rr - R) / max(uP[4], 1e-3))) * uP[3] * smoothstep(R * 0.9, R * 1.05, rr);
+    v = clamp(max(rim, max(bowl, ej)), 0.0, 1.0);
+  }
+#elif TYPE == 66
+  {
+    float R = uP[0];
+    float n = fbm(uv, vec2(uP[5]), 0.0, 5, 0.55, 0);
+    float rr = r * (1.0 - n * uP[1]);
+    float base = 1.0 - smoothstep(R * (1.0 - uP[2]), R, rr);
+    float ray = pow(clamp(fbm(vec2(a01, 0.0), vec2(20.0, 1.0), 0.0, 3, 0.55, 0) + 0.5, 0.0, 1.0), 2.5);
+    float streak = ray * uP[3] * (1.0 - smoothstep(R * 0.6, R * 1.6, rr)) * smoothstep(R * 0.3, R * 0.9, rr);
+    float speck = step(1.0 - uP[4] * 0.25, hash12(floor(uv * 160.0))) * (1.0 - smoothstep(R * 0.8, R * 1.5, rr)) * smoothstep(R * 0.6, R, rr);
+    float inner = 0.85 + 0.15 * (n + 0.5);
+    v = clamp(max(base * inner, max(streak, speck)), 0.0, 1.0);
+  }
+#elif TYPE == 67
+  {
+    float R = uP[0], W = uP[1];
+    float ring = exp(-pow((r - R) / max(W, 1e-3), 2.0));
+    float n = fbm(uv, vec2(uP[3]), t * uP[5], 5, 0.55, 0) + 0.5;
+    float big = fbm(vec2(a01, 0.0), vec2(floor(uP[3]) + 3.0, 1.0), t * uP[5] * 0.5, 2, 0.5, 0) + 0.5;
+    float dens = ring * (0.7 + 0.6 * big) + (n - 0.5) * uP[2] * 1.4;
+    float inner = mix(1.0, smoothstep(R - W * 2.0, R, r), uP[4]);
+    v = clamp(smoothstep(0.12, 0.85, dens) * inner, 0.0, 1.0);
+  }
+#elif TYPE == 68
+  {
+    float R = uP[0];
+    float d = r - R * (1.0 + uP[1] * fbm(vec2(a01, 0.0), vec2(9.0, 1.0), 0.0, 4, 0.55, 0));
+    float N = floor(uP[2]); float x = a01 * N; float cell = floor(x); float fr = fract(x);
+    float h1 = hash12(vec2(cell, 21.0)), h2 = hash12(vec2(cell, 22.0)), h3 = hash12(vec2(cell, 23.0));
+    float cen = 0.5 + (h1 - 0.5) * 0.6;
+    float L = R * (1.0 + uP[3] * (0.4 + 0.9 * h2));
+    float arc = abs(fr - cen) * TAU * r / N;
+    float hw = R * 0.2 * (0.5 + 0.5 * h3) * (1.0 - smoothstep(R * 0.5, L, r));
+    d = smin(d, max(arc - hw, max(R * 0.5 - r, r - L)), R * 0.08);
+    vec2 tip = vec2(cos((cell + cen) / N * TAU), sin((cell + cen) / N * TAU)) * (L + uP[5] * 1.5);
+    d = smin(d, length(c - tip) - uP[5] * (0.6 + 0.6 * h3), R * 0.05);
+    for(int k = 0; k < 40; k++){
+      if(float(k) >= uP[4]) break;
+      float fk = float(k);
+      float ang = hash12(vec2(fk, 31.0)) * TAU;
+      float dist = R * (1.15 + 1.6 * pow(hash12(vec2(fk, 32.0)), 0.8));
+      float sz = uP[5] * (0.25 + 0.75 * hash12(vec2(fk, 33.0))) * (1.4 - (dist / R) * 0.3);
+      d = min(d, length(c - vec2(cos(ang), sin(ang)) * dist) - max(sz, 0.002));
+    }
+    float inside = fillSD(d * 0.5, 0.0, 0.0);
+    float thick = clamp(-d / (R * 0.35), 0.0, 1.0);
+    v = inside * (0.85 + 0.15 * thick);
+  }
+#elif TYPE == 69
+  {
+    float d = 1e9;
+    for(int k = 0; k < 8; k++){
+      if(float(k) >= uP[5]) break;
+      float fk = float(k);
+      vec2 cc = vec2(0.5) + (vec2(hash12(vec2(fk, 41.0)), hash12(vec2(fk, 42.0))) - 0.5) * uP[1] * (k == 0 ? 0.0 : 1.0);
+      float rad = uP[0] * 0.5 * (k == 0 ? 1.0 : 0.35 + 0.45 * hash12(vec2(fk, 43.0)));
+      d = smin(d, length(uv - cc) - rad, uP[3] + 0.001);
+    }
+    d += fbm(uv, vec2(7.0), 0.0, 4, 0.5, 0) * uP[2] * 0.08;
+    float inside = fillSD(d, 0.0, 0.0);
+    float thick = clamp(-d / (uP[0] * 0.25), 0.0, 1.0);
+    v = inside * mix(1.0, 0.45 + 0.55 * sqrt(thick), uP[4]);
+  }
+#elif TYPE == 70
+  {
+    float N = floor(uP[0]); vec2 p = uv * N; vec2 i0 = floor(p); vec2 f = fract(p);
+    float d = 1e9;
+    for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++){
+      vec2 g = vec2(x, y); vec2 cid = mod(i0 + g, N);
+      if(hash12(cid + 51.0) > uP[3]) continue;
+      vec3 h = hash33(vec3(cid, 52.0)) * 0.5 + 0.5;
+      vec2 P = g + 0.2 + h.xy * 0.6;
+      float rad = uP[1] * (1.0 - uP[2] * h.z);
+      float ang = h.x * TAU; vec2 dir = vec2(cos(ang), sin(ang));
+      if(uP[4] > 0.0){
+        vec2 Q = P + dir * rad * uP[4] * 4.0;
+        vec2 pa = f - P, ba = Q - P; float hh = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+        d = min(d, length(pa - ba * hh) - rad * (1.0 - hh * 0.85));
+      } else d = min(d, length(f - P) - rad);
+      for(int s2 = 0; s2 < 3; s2++){
+        if(float(s2) >= uP[5]) break;
+        float a2 = h.y * TAU + float(s2) * 2.1;
+        d = min(d, length(f - P - vec2(cos(a2), sin(a2)) * rad * (1.8 + float(s2) * 0.5)) - rad * 0.22);
+      }
+    }
+    v = fillSD(d / N, 0.0, 0.0);
+  }
+#elif TYPE == 71
+  {
+    float N = floor(uP[0]); float top = 1.0 - uP[3] * (0.85 + 0.3 * (fbm(vec2(uv.x, 0.0), vec2(5.0, 1.0), 0.0, 3, 0.5, 0) + 0.5));
+    float d = top - uv.y;
+    float cx = uv.x * N; float i0 = floor(cx);
+    for(int k = -1; k <= 1; k++){
+      float ci = i0 + float(k); float cm = mod(ci, N);
+      float h1 = hash12(vec2(cm, 61.0)), h2 = hash12(vec2(cm, 62.0));
+      float x0 = (ci + 0.25 + 0.5 * h1) / N;
+      float L = uP[1] * (1.0 - uP[4] * h2);
+      float w = uP[2] * (0.6 + 0.4 * h2);
+      float y0 = 1.0 - uP[3] * 0.8, y1 = y0 - L;
+      float yy = clamp(uv.y, y1, y0);
+      float tt = (y0 - yy) / max(L, 1e-4);
+      float body = length(vec2(uv.x - x0, uv.y - yy)) - w * 0.5 * (1.0 - 0.35 * tt);
+      float bulb = length(vec2(uv.x - x0, uv.y - (y1 + w * 0.2))) - w * 0.5 * uP[5];
+      d = smin(d, min(body, bulb), w * 0.6);
+    }
+    v = fillSD(d, 0.0, 0.0);
+  }
+#elif TYPE == 72
+  {
+    float x = uv.x;
+    float y0 = 0.5 + sin(x * PI) * uP[4] * 0.2 - uP[4] * 0.1;
+    float W = uP[0] * (1.0 - 0.35 * x) * 0.5;
+    float edge = fbm(vec2(x, 0.0), vec2(9.0, 1.0), 0.0, 4, 0.5, 0) * W * 0.5;
+    float dy = abs(uv.y - y0) - W - edge;
+    float band = fillSD(dy, W * 0.15 + 0.002, 0.0);
+    float streak = fbm(vec2(x * 0.5, uv.y), vec2(2.0, uP[2]), 0.0, 4, 0.55, 0) + 0.5;
+    float thr = uP[1] * smoothstep(0.1, 1.0, x);
+    float dry = smoothstep(thr, thr + 0.15, streak);
+    float fade = smoothstep(0.0, 0.03, x) * (1.0 - smoothstep(1.0 - uP[3] - 0.02, 1.0, x));
+    float pool = fillSD(length((uv - vec2(0.1, y0)) * vec2(1.0, 1.15)) - uP[5] * W * 2.0, 0.0, 0.0);
+    v = clamp(max(band * dry * fade, pool), 0.0, 1.0);
+  }
 #endif
   return v;
 }
@@ -1146,7 +1383,7 @@ void main(){
 
 <script>
 {
-const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣'],['fire','炎・煙'],['water','水'],['sparkle','キラキラ'],['slash','斬撃'],['thunder','雷'],['pattern','パターン']];
+const CATS = [['noise','ノイズ'],['shape','形・光'],['radial','放射・線'],['magic','魔法陣'],['fire','炎・煙'],['water','水'],['sparkle','キラキラ'],['slash','斬撃'],['thunder','雷'],['ground','地面・ヒビ'],['blood','血'],['pattern','パターン']];
 const S = (label, min, max, def, step, extra) => Object.assign({label, min, max, def, step: step ?? 0.01}, extra || {});
 const I = (label, min, max, def, step) => S(label, min, max, def, step || 1, {int: true});
 const O = (label, opts, def) => ({label, opts, def, min: 0, max: opts.length - 1, step: 1, int: true});
@@ -1202,7 +1439,7 @@ const TEMPLATES = [
   {id:'surface', name:'水面のきらめき', cat:'water', tile:true, params:[I('スケール',2,16,6), S('しきい値',0.3,0.98,0.82), S('シャープさ',0.01,0.3,0.08,0.005), S('速さ',0,2,0.5), I('横の伸び',1,4,2)]},
   {id:'aurora', name:'オーロラ', cat:'sparkle', tile:'x', params:[I('帯の数',1,6,3), S('うねり',0,0.3,0.12,0.005), I('筋の細かさ',4,64,24), S('カーテンの高さ',0.1,0.8,0.35), S('速さ',0,2,0.3)]},
   {id:'xslash', name:'十字斬り', cat:'slash', params:[S('長さ',0.3,1,0.9), S('太さ',0.01,0.3,0.08,0.005), S('交差の角度',0.1,0.5,0.25), S('回転',0,1,0), S('グロー',0,1,0.4), S('筋の量',0,1,0.4)]},
-  {id:'crack', name:'ヒビ割れ', cat:'slash', params:[I('ヒビの本数',4,24,10), S('ギザギザ',0,0.5,0.15), I('輪の数',0,6,3), S('線の太さ',0.002,0.03,0.008,0.001), S('大きさ',0.3,1,0.95), S('中心の空き',0,0.3,0.03)]},
+  {id:'crack', name:'ヒビ割れ（放射）', cat:'ground', params:[I('ヒビの本数',4,24,10), S('ギザギザ',0,0.5,0.15), I('輪の数',0,6,3), S('線の太さ',0.002,0.03,0.008,0.001), S('大きさ',0.3,1,0.95), S('中心の空き',0,0.3,0.03)]},
   {id:'grid', name:'グリッド', cat:'pattern', tile:true, params:[I('マスの数',1,32,8), S('線の太さ',0.005,0.3,0.04,0.005), S('グロー',0,0.3,0.03,0.005), S('交点のドット',0,1,0)]},
   {id:'stripes', name:'ストライプ', cat:'pattern', tile:true, params:[I('本数',1,32,8), S('線の割合',0.05,0.95,0.5), S('ぼかし',0,0.5,0.05), O('向き',['横','縦','斜め'],0), S('流れる速さ',-2,2,0)]},
   {id:'dots', name:'ドット', cat:'pattern', tile:true, params:[I('数',2,32,8), S('大きさ',0.05,1,0.5), S('ぼかし',0,0.5,0.1), O('並び',['格子','ずらし'],0), S('大きさのグラデ',0,1,0)]},
@@ -1213,6 +1450,18 @@ const TEMPLATES = [
   {id:'ringbolt', name:'電撃リング', cat:'thunder', params:[S('半径',0.2,0.9,0.65), S('振れ幅',0,0.15,0.05,0.005), I('細かさ',4,48,16), S('芯の太さ',0.002,0.04,0.006,0.001), S('グロー',0.005,0.15,0.03,0.005), S('切り替え（fps）',0,30,12,1)]},
   {id:'sparkarcs', name:'バチバチ', cat:'thunder', tile:true, params:[I('密度',2,12,4), S('長さ',0.2,1.5,1.1), S('出現率',0,1,0.7), S('芯の太さ',0.002,0.03,0.005,0.001), S('グロー',0.005,0.1,0.02,0.005), S('切り替え（fps）',0,30,15,1)]},
   {id:'anime', name:'アニメ調の稲妻 ⚡', cat:'thunder', params:[S('サイズ',0.4,1.8,0.95), S('横幅',0.5,2,1), S('傾き',-0.6,0.6,0), S('フチの太さ',0,0.06,0.015,0.002), S('グロー',0,0.15,0.04,0.005), S('角の丸み',0,0.03,0,0.001)]},
+  {id:'impact', name:'衝撃ひび割れ', cat:'ground', params:[I('ヒビの本数',3,16,9), S('長さ',0.3,1,0.9), S('ギザギザ',0.3,0.8,0.6), S('線の太さ',0.002,0.03,0.007,0.001), S('中心の砕け',0,0.3,0.12), S('枝の割合',0,1,0.6)]},
+  {id:'fissure', name:'地割れ', cat:'ground', params:[S('うねり',0,0.25,0.1,0.005), S('割れ目の幅',0.005,0.15,0.05,0.005), S('ギザギザ',0.3,0.8,0.6), I('枝の数',0,8,5), S('周りの細かいヒビ',0,1,0.6), S('縁の光（溶岩用）',0,0.1,0,0.005)]},
+  {id:'drymud', name:'乾いた大地', cat:'ground', tile:true, params:[I('密度',2,16,6), S('ヒビの太さ',0.01,0.2,0.05,0.005), S('線のゆらぎ',0,1.5,0.6), S('太さのムラ',0,1,0.5), S('小さいヒビ',0,1,0.5), O('出力',['ヒビ','タイルの盛り上がり'],0)]},
+  {id:'stones', name:'岩盤・石畳', cat:'ground', tile:true, params:[I('密度',2,16,5), S('すき間',0,0.3,0.06,0.005), S('面取り',0,0.5,0.18,0.01), S('高さのばらつき',0,1,0.4), S('表面のざらつき',0,1,0.35), S('ゆがみ',0,1.5,0.5)]},
+  {id:'crater', name:'クレーター', cat:'ground', params:[S('半径',0.15,0.7,0.4), S('縁の幅',0.01,0.2,0.07,0.005), S('中の濃さ',0,1,0.35), S('飛び散りの量',0,1,0.6), S('飛び散りの長さ',0.02,0.5,0.2,0.01), S('ゆがみ',0,1.5,0.6)]},
+  {id:'scorch', name:'焦げ跡', cat:'ground', params:[S('大きさ',0.2,0.9,0.55), S('縁の乱れ',0,1,0.5), S('ぼかし',0.02,1,0.45), S('放射すじ',0,1,0.5), S('斑点',0,1,0.5), I('ノイズの細かさ',2,16,5)]},
+  {id:'dustring', name:'土煙リング', cat:'ground', params:[S('半径',0.2,0.85,0.55), S('太さ',0.03,0.3,0.12,0.005), S('もこもこ感',0,1,0.6), I('細かさ',2,16,6), S('内側の薄さ',0,1,0.5), S('変化の速さ',0,2,0.5)]},
+  {id:'bsplat', name:'血しぶき', cat:'blood', params:[S('大きさ',0.1,0.5,0.28), S('縁のギザギザ',0,0.6,0.25), I('とげの数',0,24,12), S('とげの長さ',0,1.5,0.7), I('しずくの数',0,40,22), S('しずくの大きさ',0.005,0.06,0.022,0.001)]},
+  {id:'bpool', name:'血だまり', cat:'blood', params:[S('大きさ',0.2,0.9,0.55), S('広がり',0,0.6,0.35), S('縁のゆらぎ',0,1,0.4), S('なめらかさ',0,0.2,0.07,0.005), S('濃淡',0,1,0.5), I('塊の数',1,8,5)]},
+  {id:'bdrops', name:'血のしずく', cat:'blood', tile:true, params:[I('密度',2,12,5), S('大きさ',0.03,0.3,0.12,0.005), S('ばらつき',0,0.9,0.6), S('出現率',0,1,0.7), S('尾の長さ',0,1.5,0.5), I('小さな飛沫',0,3,2)]},
+  {id:'bdrip', name:'垂れる血', cat:'blood', tile:'x', params:[I('本数',1,16,6), S('長さ',0.1,0.9,0.55), S('太さ',0.01,0.08,0.035,0.001), S('上の帯の厚み',0.02,0.3,0.1,0.005), S('長さのばらつき',0,0.95,0.7), S('先のふくらみ',0.5,2,1.3)]},
+  {id:'bsmear', name:'血の拭き跡', cat:'blood', params:[S('太さ',0.05,0.6,0.3), S('かすれ',0,1,0.6), I('すじの細かさ',4,64,24), S('終わりのぼかし',0,0.5,0.15,0.01), S('曲がり',-1,1,0.3), S('始点の溜まり',0,1.2,0.6)]},
 ];
 const PRESETS = {
   'Noctavia':[[0,'#000000'],[0.45,'#3c1a73'],[0.75,'#b98cff'],[1,'#ffffff']],
@@ -1223,6 +1472,10 @@ const PRESETS = {
   '毒':[[0,'#000000'],[0.5,'#1e6b00'],[0.8,'#8cff3a'],[1,'#f4ffd0']],
   '血':[[0,'#000000'],[0.5,'#5a0016'],[0.8,'#e0204a'],[1,'#ffd0dc']],
   '金':[[0,'#000000'],[0.45,'#5c3a00'],[0.75,'#e0a526'],[1,'#fff6d0']],
+  '鮮血':[[0,'#000000'],[0.35,'#2a0006'],[0.75,'#8a0a1a'],[0.95,'#c8172c'],[1,'#ff6a78']],
+  '土':[[0,'#000000'],[0.4,'#2b1d12'],[0.75,'#6b5238'],[1,'#c9b08a']],
+  '溶岩':[[0,'#000000'],[0.3,'#2a0a04'],[0.6,'#c22a00'],[0.85,'#ff9a1a'],[1,'#fff2b0']],
+  '岩':[[0,'#0b0b0d'],[0.5,'#3d3a40'],[0.85,'#8a8690'],[1,'#d8d4dc']],
 };
 const POST = [
   ['bright','明るさ',-1,1,0.01],['contrast','コントラスト',0,4,0.01],['gamma','ガンマ',0.2,4,0.01],
